@@ -14,15 +14,14 @@ You do not need to know EtherNet/IP. For the full story, read
 
 ## Before you start
 
-You need JDK 21 or later and Maven 3.9 or later. Build the library from source: the
-[README](../../README.md#build) gives the commands. Then add the dependency. Replace `VERSION` with the version in
-the `pom.xml` of this repository:
+You need JDK 21 or later and Maven 3.9 or later. Add the dependency to your project. Maven gets it from Maven
+Central:
 
 ```xml
 <dependency>
     <groupId>com.monindo.protocol</groupId>
     <artifactId>ethip-server</artifactId>
-    <version>VERSION</version>
+    <version>0.1.1</version>
 </dependency>
 ```
 
