@@ -5,7 +5,19 @@ import java.util.Set;
 
 /**
  * What clients may change. EtherNet/IP does not authenticate clients, so everything is denied until the
- * application allows it by name.
+ * application allows it by name. Give the policy to {@link EthipServer.Builder#policy(WritePolicy)}.
+ * {@snippet class=JavadocSnippetsTest region=policy}
+ *
+ * <p>The policy covers:
+ * <ul>
+ * <li>tag writes, by the name of the tag: a name allows its elements and members too;</li>
+ * <li>assembly writes, by instance: Set_Attribute_Single, the output data of an I/O connection, and its
+ *     configuration data;</li>
+ * <li>the Reset service of the Identity object.</li>
+ * </ul>
+ * A refused request gets status 0x0F (privilege violation) and gives a
+ * {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#SECURITY_REFUSED SECURITY_REFUSED} event, which
+ * names the builder method that allows it. A policy cannot change: build a new server to change it.
  */
 public final class WritePolicy {
 
@@ -22,7 +34,7 @@ public final class WritePolicy {
     }
 
     /**
-     * Returns the policy that refuses every change.
+     * Returns the policy that refuses every change. This is the default of the server.
      *
      * @return the default policy
      */
@@ -51,7 +63,7 @@ public final class WritePolicy {
     /**
      * Returns whether clients may write a tag.
      *
-     * @param name tag name
+     * @param name tag name, the full name for a program tag; compared exactly
      * @return {@code true} when allowed
      */
     public boolean allowsTag(String name) {
@@ -68,7 +80,7 @@ public final class WritePolicy {
         return assemblies.contains(instance);
     }
 
-    /** Collects what is allowed. */
+    /** Collects what is allowed. A builder is not safe for use by many threads. */
     public static final class Builder {
 
         private boolean reset;
@@ -80,7 +92,8 @@ public final class WritePolicy {
         }
 
         /**
-         * Allows the Reset service of the Identity object. The application acts on it with a listener.
+         * Allows the Reset service of the Identity object. The server does not restart: the application acts on it
+         * with {@link EthipServer.Builder#onReset(Runnable)}.
          *
          * @return this builder
          */
@@ -90,7 +103,7 @@ public final class WritePolicy {
         }
 
         /**
-         * Allows writes to one tag.
+         * Allows writes to one tag, its elements and its members.
          *
          * @param name tag name; {@code Program:<program>.<tag>} for a program tag
          * @return this builder
@@ -101,7 +114,8 @@ public final class WritePolicy {
         }
 
         /**
-         * Allows writes to every tag.
+         * Allows writes to every tag, also the tags that the application adds later. Prefer
+         * {@link #allowTag(String)} for each tag that clients must write.
          *
          * @return this builder
          */
@@ -111,7 +125,8 @@ public final class WritePolicy {
         }
 
         /**
-         * Allows writes to the data of one assembly.
+         * Allows writes to the data of one assembly. An exclusive-owner I/O connection needs it for its output
+         * assembly, and for its configuration assembly when the originator sends configuration data.
          *
          * @param instance assembly instance
          * @return this builder

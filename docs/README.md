@@ -28,6 +28,7 @@ This library is the server (target) of a Java library for EtherNet/IP and CIP.
 | [how-to/restrict-access.md](how-to/restrict-access.md) | How-to guide | Interfaces, peers, rights and bounds |
 | [how-to/observe-the-server.md](how-to/observe-the-server.md) | How-to guide | Diagnostics and counters |
 | [how-to/troubleshoot.md](how-to/troubleshoot.md) | How-to guide | Symptom, cause and fix |
+| [how-to/report-a-protocol-anomaly.md](how-to/report-a-protocol-anomaly.md) | How-to guide | Log a message that breaks the protocol and report it |
 
 ## Look up
 

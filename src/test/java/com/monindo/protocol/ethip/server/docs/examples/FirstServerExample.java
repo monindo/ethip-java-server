@@ -29,6 +29,7 @@ class FirstServerExample {
         TagStore tags = new TagStore();
         tags.define("Counter", CipType.DINT);
         EthipServer server = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(new InetSocketAddress("192.0.2.20", 44818))
                 .identity(new DeviceIdentity(vendorId, 12, 1, 1, 0, 0, serialNumber, "My device", 3))
                 .tags(tags)
@@ -66,6 +67,7 @@ class FirstServerExample {
         System.setOut(new java.io.PrintStream(captured, true));
         try {
             EthipServer server = EthipServer.builder()
+                    .anomalyReports(true)
                     .bindAddress(bind)
                     .identity(identity)
                     .assembly(input)

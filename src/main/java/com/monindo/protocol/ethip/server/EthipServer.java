@@ -6,6 +6,7 @@ import com.monindo.protocol.ethip.diagnostics.Statistics;
 import com.monindo.protocol.ethip.server.internal.Network;
 import com.monindo.protocol.ethip.server.internal.ServerContext;
 import com.monindo.protocol.ethip.server.logix.TagStore;
+import com.monindo.protocol.ethip.support.AnomalyReports;
 import com.monindo.protocol.ethip.support.Diagnostics;
 import com.monindo.protocol.ethip.transport.EventLoop;
 import java.io.IOException;
@@ -27,10 +28,38 @@ import java.util.function.Consumer;
 
 /**
  * An EtherNet/IP target: discovery, explicit messaging, class 3 connections, class 1 I/O connections when the
- * application declares them, and, with a {@link TagStore}, the Logix tag services. No socket opens before {@link #start()}. Every change that a client asks for is refused until the
- * {@link WritePolicy} allows it.
+ * application declares them, and, with a {@link TagStore}, the Logix tag services.
+ * {@snippet class=JavadocSnippetsTest region=quick-start}
  *
- * <p>EtherNet/IP does not authenticate clients. Use the server on a network that only trusted hosts reach.
+ * <h2>Life cycle</h2>
+ * <ol>
+ * <li>{@link #builder()} starts the configuration. {@link Builder#bindAddress bindAddress} and
+ *     {@link Builder#identity identity} are required; every other setting has a safe default.</li>
+ * <li>{@link Builder#build()} checks the configuration and creates the server. No socket opens yet.</li>
+ * <li>{@link #start()} opens the TCP and UDP sockets, and the I/O socket on UDP port 2222 when the application
+ *     declares I/O connection points.</li>
+ * <li>{@link #close()} closes every session, connection and socket. Use a try-with-resources statement.</li>
+ * </ol>
+ *
+ * <h2>Configuration</h2>
+ * {@snippet class=JavadocSnippetsTest region=configure}
+ *
+ * <h2>What clients may change</h2>
+ * Every change that a client asks for is refused until the {@link WritePolicy} allows it: tag and assembly writes,
+ * the Reset service, and I/O connections that write an assembly. The client then gets status 0x0F (privilege
+ * violation). The listeners {@link Builder#onTagWrite onTagWrite}, {@link Builder#onAssemblyWrite onAssemblyWrite}
+ * and {@link Builder#onReset onReset} tell the application about each change that the policy allowed.
+ *
+ * <h2>Threads</h2>
+ * The server is safe for use by many threads. It answers clients on its own network thread, and calls the listeners
+ * on the callback executor. At most 256 calls wait for the executor: the server drops the next ones and counts them
+ * as {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#SECURITY_OVERLOAD SECURITY_OVERLOAD}
+ * events. A listener that throws an exception gives a
+ * {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#HANDLER_ERROR HANDLER_ERROR} event and does
+ * not stop the server.
+ *
+ * <p>EtherNet/IP does not authenticate clients. Use the server on a network that only trusted hosts reach, and use
+ * {@link Builder#allowPeers(IpNetwork)} to serve only known hosts.
  */
 public final class EthipServer implements AutoCloseable {
 
@@ -48,15 +77,18 @@ public final class EthipServer implements AutoCloseable {
     }
 
     /**
-     * Starts a configuration.
+     * Starts the configuration of a server.
      *
-     * @return the builder
+     * @return a builder with the default settings
      */
     public static Builder builder() {
         return new Builder();
     }
 
-    /** The configuration of a server. */
+    /**
+     * The configuration of a server. Set the bind address and the identity, then call {@link #build()}. Each method
+     * returns this builder. A builder is not safe for use by many threads.
+     */
     public static final class Builder {
 
         private InetSocketAddress bind;
@@ -69,6 +101,7 @@ public final class EthipServer implements AutoCloseable {
         private String programName;
         private boolean ignoreExtraWriteData;
         private KeyCheck keyCheck = KeyCheck.STRICT;
+        private boolean anomalyReports;
         private NetworkInterface networkInterface = NetworkInterface.unspecified();
         private int slot;
         private Executor callbacks;
@@ -101,6 +134,7 @@ public final class EthipServer implements AutoCloseable {
             programName = o.programName;
             ignoreExtraWriteData = o.ignoreExtraWriteData;
             keyCheck = o.keyCheck;
+            anomalyReports = o.anomalyReports;
             networkInterface = o.networkInterface;
             slot = o.slot;
             callbacks = o.callbacks;
@@ -119,8 +153,9 @@ public final class EthipServer implements AutoCloseable {
          * Sets the local address for TCP and UDP. There is no default. UDP broadcast discovery needs the wildcard
          * address.
          *
-         * @param address local address and port; port 0 picks a free port
+         * @param address local address and port, usually {@code 44818}; port 0 picks a free port
          * @return this builder
+         * @throws NullPointerException if {@code address} is {@code null}
          */
         public Builder bindAddress(InetSocketAddress address) {
             this.bind = Objects.requireNonNull(address, "address");
@@ -128,10 +163,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Sets the identity of the device. There is no default.
+         * Sets the identity of the device. There is no default. The server gives it in ListIdentity replies and in
+         * the Identity object, and compares it with the electronic key of a connection request.
          *
          * @param deviceIdentity identity; the vendor id is assigned by ODVA
          * @return this builder
+         * @throws NullPointerException if {@code deviceIdentity} is {@code null}
          */
         public Builder identity(DeviceIdentity deviceIdentity) {
             this.identity = Objects.requireNonNull(deviceIdentity, "identity");
@@ -139,10 +176,11 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Sets what clients may change. The default refuses everything.
+         * Sets what clients may change. The default, {@link WritePolicy#denyAll()}, refuses every change.
          *
          * @param writePolicy the policy
          * @return this builder
+         * @throws NullPointerException if {@code writePolicy} is {@code null}
          */
         public Builder policy(WritePolicy writePolicy) {
             this.policy = Objects.requireNonNull(writePolicy, "policy");
@@ -150,10 +188,11 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Replaces all bounds.
+         * Replaces all bounds. The default is {@link ServerLimits#defaults()}.
          *
          * @param serverLimits the bounds
          * @return this builder
+         * @throws NullPointerException if {@code serverLimits} is {@code null}
          */
         public Builder limits(ServerLimits serverLimits) {
             this.limits = Objects.requireNonNull(serverLimits, "limits");
@@ -161,10 +200,13 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Restricts the peers. Without any block, every host that reaches the bound address is served.
+         * Restricts the peers. Without any block, every host that reaches the bound address is served. Call it once
+         * for each block: a host in any of the blocks is served. The server closes a TCP connection from another
+         * host at once, and does not answer its datagrams.
          *
          * @param block an allowed address block
          * @return this builder
+         * @throws NullPointerException if {@code block} is {@code null}
          */
         public Builder allowPeers(IpNetwork block) {
             allowed.add(Objects.requireNonNull(block, "block"));
@@ -172,10 +214,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Adds an instance of the Assembly object.
+         * Adds an instance of the Assembly object. Clients read its data; they write it only when the policy allows
+         * the instance. The application keeps the object and changes its data at any time.
          *
          * @param assembly the assembly
          * @return this builder
+         * @throws IllegalArgumentException if another assembly has the same instance id
          */
         public Builder assembly(AssemblyObject assembly) {
             if (assemblies.putIfAbsent(assembly.instance(), assembly) != null) {
@@ -185,10 +229,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Offers Logix tags.
+         * Offers Logix tags. The server then answers the tag services of a Logix controller. The application keeps
+         * the store and changes its values at any time.
          *
          * @param store the tags
          * @return this builder
+         * @throws NullPointerException if {@code store} is {@code null}
          */
         public Builder tags(TagStore store) {
             this.tags = Objects.requireNonNull(store, "store");
@@ -202,6 +248,7 @@ public final class EthipServer implements AutoCloseable {
          *
          * @param name 1 to 40 printable ASCII characters
          * @return this builder
+         * @throws IllegalArgumentException if {@code name} is out of range
          */
         public Builder programName(String name) {
             if (name.isEmpty() || name.length() > 40 || !name.chars().allMatch(c -> c >= 0x20 && c < 0x7F)) {
@@ -232,6 +279,7 @@ public final class EthipServer implements AutoCloseable {
          *
          * @param check the comparison, {@link KeyCheck#STRICT} by default
          * @return this builder
+         * @throws NullPointerException if {@code check} is {@code null}
          */
         public Builder keyCheck(KeyCheck check) {
             this.keyCheck = Objects.requireNonNull(check, "check");
@@ -239,10 +287,25 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Sets the values of the Ethernet Link object.
+         * Logs a report when a client sends a message that does not follow the protocol. Each report is one WARNING
+         * line on the {@link System.Logger} named {@code com.monindo.protocol.ethip.anomaly}: a link to open an
+         * issue, then the report as JSON. The report holds the message, with IP addresses, tag names and process data
+         * removed. The server never sends a report: you read the line and you open the issue.
+         *
+         * @param enabled true to log the reports, default false
+         * @return this builder
+         */
+        public Builder anomalyReports(boolean enabled) {
+            this.anomalyReports = enabled;
+            return this;
+        }
+
+        /**
+         * Sets the values of the Ethernet Link object. The default is {@link NetworkInterface#unspecified()}.
          *
          * @param values link values
          * @return this builder
+         * @throws NullPointerException if {@code values} is {@code null}
          */
         public Builder networkInterface(NetworkInterface values) {
             this.networkInterface = Objects.requireNonNull(values, "values");
@@ -254,6 +317,7 @@ public final class EthipServer implements AutoCloseable {
          *
          * @param slotNumber 0 to 255
          * @return this builder
+         * @throws IllegalArgumentException if {@code slotNumber} is out of range
          */
         public Builder slot(int slotNumber) {
             if (slotNumber < 0 || slotNumber > 255) {
@@ -264,10 +328,13 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Sets the executor for the listeners. The server does not shut it down.
+         * Sets the executor for the listeners. The server does not shut it down. By default, the server uses one
+         * thread of its own, so the listeners run one at a time and in order. With an executor of many threads,
+         * the calls can overlap.
          *
          * @param executor the executor
          * @return this builder
+         * @throws NullPointerException if {@code executor} is {@code null}
          */
         public Builder callbackExecutor(Executor executor) {
             this.callbacks = Objects.requireNonNull(executor, "executor");
@@ -275,10 +342,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Sets the receiver of diagnostic events.
+         * Sets the receiver of diagnostic events. Each event names the setting that changes the behaviour, when
+         * there is one. Without a listener, the server only counts the events: see {@link EthipServer#statistics()}.
          *
-         * @param diagnosticListener the listener
+         * @param diagnosticListener the listener; it runs on the callback executor
          * @return this builder
+         * @throws NullPointerException if {@code diagnosticListener} is {@code null}
          */
         public Builder diagnostics(DiagnosticListener diagnosticListener) {
             this.listener = Objects.requireNonNull(diagnosticListener, "listener");
@@ -286,10 +355,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Called after an allowed Reset request. The server itself does not restart.
+         * Called after an allowed Reset request. The server itself does not restart: the application decides what a
+         * reset does. The policy must allow the Reset service ({@link WritePolicy.Builder#allowReset()}).
          *
-         * @param action the action
+         * @param action the action; it runs on the callback executor
          * @return this builder
+         * @throws NullPointerException if {@code action} is {@code null}
          */
         public Builder onReset(Runnable action) {
             this.onReset = Objects.requireNonNull(action, "action");
@@ -297,10 +368,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Called after a client wrote a tag.
+         * Called after a client wrote a tag. The value is already in the store: read it with
+         * {@link TagStore#get(String)}.
          *
-         * @param action receives the tag name
+         * @param action receives the tag name, the full name for a program tag; it runs on the callback executor
          * @return this builder
+         * @throws NullPointerException if {@code action} is {@code null}
          */
         public Builder onTagWrite(Consumer<String> action) {
             this.onTagWrite = Objects.requireNonNull(action, "action");
@@ -308,10 +381,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Called after a client wrote an assembly.
+         * Called after a client wrote an assembly with an explicit message or with configuration data. Output data of
+         * an I/O connection goes to {@link IoListener#outputChanged} instead.
          *
-         * @param action receives the instance id
+         * @param action receives the instance id; it runs on the callback executor
          * @return this builder
+         * @throws NullPointerException if {@code action} is {@code null}
          */
         public Builder onAssemblyWrite(Consumer<Integer> action) {
             this.onAssemblyWrite = Objects.requireNonNull(action, "action");
@@ -323,10 +398,15 @@ public final class EthipServer implements AutoCloseable {
          * cyclically on UDP port 2222. The connection opens only when the {@link WritePolicy} allows the output
          * assembly, and the configuration assembly when the originator sends configuration data.
          *
+         * <p>{@link IoListener#outputChanged} receives the output data. When the connection ends, the output assembly
+         * keeps its last data: {@link IoListener#ended} is where the application puts its outputs in a safe state.
+         *
          * @param configuration configuration assembly, or {@code null} for none
          * @param output        assembly that the originator writes
          * @param input         assembly that the originator reads
          * @return this builder
+         * @throws IllegalArgumentException if the same output and input points are declared twice
+         * @throws NullPointerException     if {@code output} or {@code input} is {@code null}
          */
         public Builder exclusiveOwner(AssemblyObject configuration, AssemblyObject output, AssemblyObject input) {
             Objects.requireNonNull(output, "output");
@@ -341,6 +421,9 @@ public final class EthipServer implements AutoCloseable {
          * @param heartbeatPoint connection point that the heartbeat names, 1 to 0xFFFF, not an assembly with data
          * @param input          assembly that the originator reads
          * @return this builder
+         * @throws IllegalArgumentException if {@code heartbeatPoint} is out of range, or if the same points are
+         *                                  declared twice
+         * @throws NullPointerException     if {@code input} is {@code null}
          */
         public Builder inputOnly(AssemblyObject configuration, int heartbeatPoint, AssemblyObject input) {
             return ioPoint(new ServerContext.IoPoint(IoListener.Type.INPUT_ONLY, configuration, heartbeatPoint, null,
@@ -355,6 +438,9 @@ public final class EthipServer implements AutoCloseable {
          * @param heartbeatPoint connection point that the heartbeat names, 1 to 0xFFFF, not an assembly with data
          * @param input          assembly that the originator reads
          * @return this builder
+         * @throws IllegalArgumentException if {@code heartbeatPoint} is out of range, or if the same points are
+         *                                  declared twice
+         * @throws NullPointerException     if {@code input} is {@code null}
          */
         public Builder listenOnly(AssemblyObject configuration, int heartbeatPoint, AssemblyObject input) {
             return ioPoint(new ServerContext.IoPoint(IoListener.Type.LISTEN_ONLY, configuration, heartbeatPoint, null,
@@ -380,6 +466,7 @@ public final class EthipServer implements AutoCloseable {
          *
          * @param firstGroup an IPv4 group in 239.192.0.0/14, the block that EtherNet/IP devices use
          * @return this builder
+         * @throws IllegalArgumentException if {@code firstGroup} is not in 239.192.0.0/14
          */
         public Builder multicast(InetAddress firstGroup) {
             byte[] a = firstGroup.getAddress();
@@ -391,10 +478,12 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Sets the receiver of I/O connection changes.
+         * Sets the receiver of I/O connection changes. Without it, the server keeps the output data in the output
+         * assembly and tells the application nothing.
          *
-         * @param listener the listener
+         * @param listener the listener; it runs on the callback executor
          * @return this builder
+         * @throws NullPointerException if {@code listener} is {@code null}
          */
         public Builder ioListener(IoListener listener) {
             this.ioListener = Objects.requireNonNull(listener, "listener");
@@ -409,10 +498,14 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
-         * Creates the server.
+         * Creates the server. The builder can then make another server with the same settings.
          *
          * @return a server that is not started yet
-         * @throws IllegalStateException without bind address or identity
+         * @throws IllegalStateException without bind address or identity, or when an I/O connection point is not
+         *                               valid: an assembly not added with {@link #assembly(AssemblyObject)}, an
+         *                               assembly larger than {@link ServerLimits#ioDataOctets()}, a heartbeat point
+         *                               that is an assembly with data, or a listen-only point without
+         *                               {@link #multicast multicast} group
          */
         public EthipServer build() {
             if (bind == null || identity == null) {
@@ -454,9 +547,11 @@ public final class EthipServer implements AutoCloseable {
     }
 
     /**
-     * Opens the TCP and UDP sockets and serves clients.
+     * Opens the TCP and UDP sockets and serves clients. The I/O socket on UDP port 2222 opens too when the server
+     * has I/O connection points. A second call does nothing.
      *
-     * @throws UncheckedIOException when the address cannot be bound
+     * @throws UncheckedIOException  when the address cannot be bound, for example when another program uses the port
+     * @throws IllegalStateException when the server is closed
      */
     public synchronized void start() {
         if (closed) {
@@ -478,6 +573,14 @@ public final class EthipServer implements AutoCloseable {
                         config.multicast, config.ioListener, config.ioLocalPort, config.ioPeerPort), config.keyCheck),
                 diagnostics,
                 callbacks);
+        if (config.anomalyReports) {
+            AnomalyReports anomalies = new AnomalyReports("server", callbacks, AnomalyReports.systemLogger(),
+                    Map.of("ignoreDataAfterTagWrite", config.ignoreExtraWriteData, "keyCheck",
+                            config.keyCheck.name()), System::nanoTime);
+            anomalies.library("ethip-server", EthipServer.class);
+            context.anomalies(anomalies);
+            diagnostics.reporter(anomalies::reported);
+        }
         loop = EventLoop.start("ethip-server-io", diagnostics);
         CompletableFuture<Network> opened = new CompletableFuture<>();
         EventLoop running = loop;
@@ -500,10 +603,10 @@ public final class EthipServer implements AutoCloseable {
     }
 
     /**
-     * Returns the bound address, with the port that was picked.
+     * Returns the bound address, with the port that was picked. Use it after a bind to port 0.
      *
      * @return the address of TCP and UDP
-     * @throws IllegalStateException when the server is not started
+     * @throws IllegalStateException when the server is not started, or is closed
      */
     public synchronized InetSocketAddress address() {
         if (network == null || closed) {
@@ -521,15 +624,19 @@ public final class EthipServer implements AutoCloseable {
     }
 
     /**
-     * Returns the event counters.
+     * Returns the number of diagnostic events of each type since {@link #start()}. The counts include the events that
+     * the server did not give to the listener.
      *
-     * @return a snapshot
+     * @return a snapshot; all counts are 0 before {@link #start()}
      */
     public synchronized Statistics statistics() {
         return diagnostics == null ? new Statistics(Map.of()) : diagnostics.statistics();
     }
 
-    /** Closes every session and socket. */
+    /**
+     * Closes every session, connection and socket, and stops the threads of the server. The I/O connections end:
+     * {@link IoListener#ended} is called for each one. A second call does nothing. A closed server cannot start again.
+     */
     @Override
     public synchronized void close() {
         if (!closed) {

@@ -15,6 +15,7 @@ class ProtocolWalkthroughExample {
     @Test
     void theReplyOfTheExplanationIsOnTheWire() throws IOException {
         try (EthipServer server = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(Exchange.loopback())
                 .identity(new DeviceIdentity(0xFFFF, 12, 1, 1, 0, 0, 1234, "My device", 3))
                 .build()) {

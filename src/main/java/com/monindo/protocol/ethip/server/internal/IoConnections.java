@@ -12,6 +12,7 @@ import com.monindo.protocol.ethip.codec.SockaddrInfo;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
 import com.monindo.protocol.ethip.server.AssemblyObject;
 import com.monindo.protocol.ethip.server.IoListener;
+import com.monindo.protocol.ethip.support.MessageRedaction;
 import com.monindo.protocol.ethip.transport.Cycle;
 import com.monindo.protocol.ethip.transport.EventLoop;
 import com.monindo.protocol.ethip.transport.UdpSocket;
@@ -216,6 +217,7 @@ final class IoConnections {
         }
         context.diagnostics().emit(DiagnosticEvent.Type.CONNECTION_OPENED, caller.address(),
                 "class 1 " + point.type());
+        context.opened(caller.remote(), request.triad().vendorId());
         c.announced = context.callApplication(() -> context.config().io().listener().opened(c.view));
         return new ConnectionManager.Opened(otId, p.id, request.triad(), request.otRpiMicros(),
                 request.toRpiMicros());
@@ -388,6 +390,10 @@ final class IoConnections {
 
     /** One O->T datagram. Anything that does not match a connection exactly is dropped. */
     void datagram(InetSocketAddress from, byte[] octets) {
+        context.receive(from, () -> octets, MessageRedaction.Layer.IO, "udp", () -> handle(from, octets));
+    }
+
+    private void handle(InetSocketAddress from, byte[] octets) {
         IoDatagram d;
         try {
             d = IoDatagram.decode(octets);

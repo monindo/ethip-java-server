@@ -1,5 +1,9 @@
 # ethip-java-server
 
+[![Maven Central](https://img.shields.io/maven-central/v/com.monindo.protocol/ethip-server?label=Maven%20Central)](https://central.sonatype.com/artifact/com.monindo.protocol/ethip-server)
+[![Licence](https://img.shields.io/github/license/monindo/ethip-java-server)](LICENSE)
+[![Java 21](https://img.shields.io/badge/Java-21%2B-orange)](https://openjdk.org/projects/jdk/21/)
+
 A Java library to make your application an EtherNet/IP device. It serves Logix-style tags, assemblies and cyclic I/O
 to EtherNet/IP clients and scanners. It is part of the [Monindo protocol libraries](#monindo-protocol-libraries).
 
@@ -37,14 +41,14 @@ Maven Central has the library. Add it to the `pom.xml` of your project:
 <dependency>
     <groupId>com.monindo.protocol</groupId>
     <artifactId>ethip-server</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
 </dependency>
 ```
 
 With Gradle:
 
 ```kotlin
-implementation("com.monindo.protocol:ethip-server:0.1.1")
+implementation("com.monindo.protocol:ethip-server:0.1.2")
 ```
 
 The server brings ethip-common with it.
@@ -55,6 +59,7 @@ The server brings ethip-common with it.
 TagStore tags = new TagStore();
 tags.define("Counter", CipType.DINT);
 EthipServer server = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(new InetSocketAddress("192.0.2.20", 44818))
         .identity(new DeviceIdentity(vendorId, 12, 1, 1, 0, 0, serialNumber, "My device", 3))
         .tags(tags)
@@ -63,7 +68,9 @@ server.start();
 ```
 
 Clients can read the tag. A write is refused until a `WritePolicy` allows it.
-[First server](docs/tutorials/first-server.md) explains each line.
+[First server](docs/tutorials/first-server.md) explains each line. With `anomalyReports(true)`, a client that does not
+follow the protocol gives a log line that you can paste into an issue: see
+[report a protocol anomaly](docs/how-to/report-a-protocol-anomaly.md).
 
 ## Documentation
 
@@ -76,6 +83,7 @@ Clients can read the tag. A write is refused until a `WritePolicy` allows it.
 | Solve a problem | [Troubleshooting](docs/how-to/troubleshoot.md) |
 | Check a device or library | [Compatibility](docs/reference/compatibility.md) |
 | See every page | [Documentation](docs/README.md) |
+| See what changed in each version | [Changelog](CHANGELOG.md) |
 
 ## Tested with
 

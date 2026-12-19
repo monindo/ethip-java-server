@@ -41,6 +41,11 @@ public final class Dispatcher {
     private final LogixService logix;
     private IoConnections io;
 
+    /**
+     * A dispatcher with the objects of one server.
+     *
+     * @param context the configuration of the server
+     */
     public Dispatcher(ServerContext context) {
         this.context = context;
         this.connections = new Connections(context, t -> io != null && io.has(t));
@@ -80,6 +85,8 @@ public final class Dispatcher {
      * Handles one Message Router request.
      *
      * @return the encoded reply, or {@code null} when the request must be dropped without reply
+     * @param request the request
+     * @param caller  the client that sent it
      */
     public CipData handle(CipData request, Caller caller) {
         if (request.length() < 2) {
@@ -94,10 +101,11 @@ public final class Dispatcher {
         MessageRouter.Reply reply;
         try {
             if (2 + 2 * request.unsigned(1, 1) > request.length()) {
+                malformed(caller, "request path longer than the request");
                 throw new Refusal(Refusal.PATH_SIZE_INVALID);
             }
             MessageRouter.Request parsed = MessageRouter.parseRequest(request);
-            reply = route(service, path(parsed.path()), parsed.data(), caller, 0);
+            reply = route(service, path(parsed.path(), caller), parsed.data(), caller, 0);
             if (reply == null) {
                 return null;
             }
@@ -105,6 +113,7 @@ public final class Dispatcher {
             reply = new MessageRouter.Reply(service, e.status(), e.data());
         } catch (MalformedMessageException e) {
             // The data of the service did not have its full size.
+            malformed(caller, "request data too short");
             reply = new MessageRouter.Reply(service, CipStatus.of(Refusal.NOT_ENOUGH_DATA), CipData.empty());
         }
         CipData octets = MessageRouter.reply(reply);
@@ -118,14 +127,20 @@ public final class Dispatcher {
     }
 
     private CipData drop(Caller caller, String why) {
-        context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_MALFORMED, caller.address(), why);
+        malformed(caller, why);
         return null;
     }
 
-    private static List<CipPath.Segment> path(CipData octets) {
+    /** A request that does not follow the protocol: refused or dropped, and reported. */
+    private void malformed(Caller caller, String why) {
+        context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_MALFORMED, caller.address(), why);
+    }
+
+    private List<CipPath.Segment> path(CipData octets, Caller caller) {
         try {
             return EPath.decode(octets.bytes()).segments();
         } catch (MalformedMessageException e) {
+            malformed(caller, "request path does not decode");
             throw new Refusal(Refusal.PATH_SEGMENT_ERROR);
         }
     }
@@ -342,10 +357,12 @@ public final class Dispatcher {
                 if (parsed.service() == MultipleService.SERVICE || (parsed.service() & MessageRouter.REPLY_BIT) != 0) {
                     throw new Refusal(Refusal.SERVICE_NOT_SUPPORTED);
                 }
-                reply = route(parsed.service(), path(parsed.path()), parsed.data(), caller.withRoom(room), 2);
+                reply = route(parsed.service(), path(parsed.path(), caller), parsed.data(), caller.withRoom(room),
+                        2);
             } catch (Refusal e) {
                 reply = new MessageRouter.Reply(parsed.service(), e.status(), e.data());
             } catch (MalformedMessageException e) {
+                malformed(caller, "request data too short");
                 reply = new MessageRouter.Reply(parsed.service(), CipStatus.of(Refusal.NOT_ENOUGH_DATA),
                         CipData.empty());
             }
@@ -461,7 +478,7 @@ public final class Dispatcher {
             return null;
         }
         try {
-            return route(inner.service(), path(inner.path()), inner.data(), caller, 1);
+            return route(inner.service(), path(inner.path(), caller), inner.data(), caller, 1);
         } catch (Refusal e) {
             return new MessageRouter.Reply(inner.service(), e.status(), e.data());
         }

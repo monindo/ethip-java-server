@@ -6,6 +6,7 @@ How-to guide. See what peers do and why the server refuses them.
 
 ```java
 EthipServer.Builder builder = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(bind)
         .identity(identity)
         .diagnostics(event -> {
@@ -18,7 +19,8 @@ EthipServer.Builder builder = EthipServer.builder()
 Events that start with `SECURITY_` report refused, unexpected or malformed traffic. Many messages name the setting
 that changes the refusal. Details are escaped and bounded, and hold no full message from the network.
 
-Send the events to your logger. The library writes nothing to the console by itself.
+Send the events to your logger. The library writes only one kind of line by itself: the anomaly reports of
+`anomalyReports(true)`, to `System.Logger`. See [report a protocol anomaly](report-a-protocol-anomaly.md).
 
 ## Count
 

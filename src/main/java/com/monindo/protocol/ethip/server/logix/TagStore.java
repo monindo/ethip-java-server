@@ -14,17 +14,25 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * The tags of a server, held in memory. It is safe for use by many threads: the application reads and changes
- * values while the server answers clients. What clients may write is decided by the write policy of the server, not
- * here.
+ * The tags of a server, held in memory. Give the store to
+ * {@link com.monindo.protocol.ethip.server.EthipServer.Builder#tags(TagStore)} and keep the reference.
+ * {@snippet class=JavadocSnippetsTest region=tags}
+ *
+ * <p>It is safe for use by many threads: the application reads and changes values while the server answers
+ * clients. Each method is atomic: one client request never sees half of a {@link #set set} or {@link #write write}.
+ * A large value that a client reads in fragments can change between two fragments. What clients may write is
+ * decided by the write policy of the server, not here.
  *
  * <p>A tag is in the controller scope, or in the scope of one program. The name of a program tag is
  * {@code Program:<program>.<tag>}, for example {@code Program:Main.Count}. Give this full name to every method. A
- * program exists when it has at least one tag.
+ * program exists when it has at least one tag. Tags cannot be removed.
+ *
+ * <p>Every method that names a tag throws {@link IllegalArgumentException} when there is no such tag, and
+ * {@link IndexOutOfBoundsException} when the octets are outside the value of the tag.
  */
 public final class TagStore {
 
-    /** Largest total size of the values. */
+    /** Largest total size of the values of all tags, in octets. */
     public static final int MAX_OCTETS = 16 << 20;
     /** Largest number of tags. */
     public static final int MAX_TAGS = 10_000;
@@ -50,17 +58,22 @@ public final class TagStore {
      *
      * @param name tag name, or {@code Program:<program>.<tag>} for a program tag
      * @param type data type
+     * @throws IllegalArgumentException if {@code name} is not a plain tag name or is already defined, or if the
+     *                                  store holds {@link #MAX_TAGS} tags or {@link #MAX_OCTETS} octets
      */
     public synchronized void define(String name, CipType type) {
         add(name, type.code(), type.size(), 1, false, null);
     }
 
     /**
-     * Adds an array of atomic values. A BOOL array is an array of DWORD.
+     * Adds an array of atomic values, all zero. A BOOL array is an array of DWORD: bit 0 of element 0 is
+     * {@code Flags[0]}.
      *
      * @param name  tag name
      * @param type  element type, not BOOL
-     * @param count number of elements
+     * @param count number of elements, 1 to 65535
+     * @throws IllegalArgumentException if {@code type} is BOOL, {@code count} is out of range, or for the causes of
+     *                                  {@link #define(String, CipType)}
      */
     public synchronized void define(String name, CipType type, int count) {
         if (type == CipType.BOOL) {
@@ -70,11 +83,14 @@ public final class TagStore {
     }
 
     /**
-     * Adds a structure tag, or an array of structures.
+     * Adds a structure tag, or an array of structures, all octets zero. The store keeps the definition, and the
+     * definitions of its nested structures, for the template services.
      *
      * @param name      tag name
      * @param structure definition
-     * @param count     0 for a single structure, else the number of elements
+     * @param count     0 for a single structure, else the number of elements, at most 65535
+     * @throws IllegalArgumentException if another definition has the same template id, if structures nest more than
+     *                                  8 levels deep, or for the causes of {@link #define(String, CipType)}
      */
     public synchronized void define(String name, StructureDefinition structure, int count) {
         register(structure, 0);
@@ -125,10 +141,13 @@ public final class TagStore {
     }
 
     /**
-     * Sets the value of a tag from its first element.
+     * Sets the value of a tag from its first element. Fewer values than elements change the first elements only.
      *
      * @param name  tag name
-     * @param value values of the tag type
+     * @param value values of the tag type; for a structure tag, one
+     *              {@link com.monindo.protocol.ethip.CipValue.Structure} with the handle of the definition
+     * @throws IllegalArgumentException  if there is no such tag, or if the type differs
+     * @throws IndexOutOfBoundsException if there are more values than elements
      */
     public synchronized void set(String name, TagValue value) {
         Entry e = entry(name);
@@ -145,6 +164,7 @@ public final class TagStore {
      *
      * @param name tag name
      * @return the values; a structure tag gives one value with the octets of all elements
+     * @throws IllegalArgumentException if there is no such tag
      */
     public synchronized TagValue get(String name) {
         Entry e = entry(name);
@@ -157,12 +177,15 @@ public final class TagStore {
     }
 
     /**
-     * Returns octets of a tag.
+     * Returns octets of a tag, as they go on the network: little-endian numbers, structures with the offsets of
+     * their definition.
      *
      * @param name   tag name
      * @param offset first octet
      * @param length number of octets
      * @return the octets
+     * @throws IllegalArgumentException  if there is no such tag
+     * @throws IndexOutOfBoundsException if the range is outside the value
      */
     public synchronized CipData read(String name, int offset, int length) {
         Entry e = entry(name);
@@ -171,11 +194,13 @@ public final class TagStore {
     }
 
     /**
-     * Replaces octets of a tag.
+     * Replaces octets of a tag. Use it to change one member of a structure at its offset.
      *
      * @param name   tag name
      * @param offset first octet
      * @param data   new octets
+     * @throws IllegalArgumentException  if there is no such tag
+     * @throws IndexOutOfBoundsException if the range is outside the value
      */
     public synchronized void write(String name, int offset, CipData data) {
         Entry e = entry(name);
@@ -184,12 +209,14 @@ public final class TagStore {
     }
 
     /**
-     * Sets bits, then clears bits, as one operation.
+     * Sets bits, then clears bits, as one operation: each octet becomes {@code (octet | set) & keep}.
      *
      * @param name   tag name
      * @param offset first octet
      * @param set    bits to set
-     * @param keep   bits to keep, same length as {@code set}
+     * @param keep   bits to keep, same length as {@code set}; a 0 clears the bit
+     * @throws IllegalArgumentException  if there is no such tag
+     * @throws IndexOutOfBoundsException if the range is outside the value, or if {@code keep} is shorter
      */
     public synchronized void modify(String name, int offset, CipData set, CipData keep) {
         Entry e = entry(name);
@@ -224,7 +251,7 @@ public final class TagStore {
     }
 
     /**
-     * Returns a structure definition.
+     * Returns a structure definition that a tag of the store uses.
      *
      * @param templateId template id
      * @return the definition, or empty when there is none
@@ -234,7 +261,8 @@ public final class TagStore {
     }
 
     /**
-     * Returns a number that changes when tags are added.
+     * Returns a number that changes when tags are added. The server gives it to clients as a change counter, so a
+     * Logix client knows that it must read the tag list again.
      *
      * @return the revision
      */

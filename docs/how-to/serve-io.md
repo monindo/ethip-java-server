@@ -29,6 +29,7 @@ WritePolicy policy = WritePolicy.builder().allowAssembly(150).allowAssembly(151)
 
 ```java
 EthipServer server = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(new InetSocketAddress("192.0.2.20", 44818))
         .identity(identity)
         .policy(policy)

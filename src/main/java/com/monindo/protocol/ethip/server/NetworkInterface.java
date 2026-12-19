@@ -4,15 +4,21 @@ import com.monindo.protocol.ethip.CipData;
 import java.util.Objects;
 
 /**
- * What the Ethernet Link object reports. The library does not read the host: the application gives the values.
+ * What the Ethernet Link object reports. The library does not read the host: the application gives the values with
+ * {@link EthipServer.Builder#networkInterface(NetworkInterface)}.
  *
- * @param speedMbps  link speed in Mbit/s
- * @param flags      interface flags; bit 0 link active, bit 1 full duplex
+ * @param speedMbps  link speed in Mbit/s, 0 to 4294967295
+ * @param flags      interface flags, 0 to 0xFFFF_FFFF; bit 0 link active, bit 1 full duplex
  * @param macAddress 6 octets
  */
 public record NetworkInterface(long speedMbps, long flags, CipData macAddress) {
 
-    /** Checks the fields. */
+    /**
+     * Checks the fields.
+     *
+     * @throws IllegalArgumentException if a number is out of range, or if {@code macAddress} is not 6 octets
+     * @throws NullPointerException     if {@code macAddress} is {@code null}
+     */
     public NetworkInterface {
         Objects.requireNonNull(macAddress, "macAddress");
         if (speedMbps < 0 || speedMbps > 0xFFFF_FFFFL || flags < 0 || flags > 0xFFFF_FFFFL

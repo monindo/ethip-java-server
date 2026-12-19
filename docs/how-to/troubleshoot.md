@@ -34,3 +34,8 @@ How-to guide. Find why a client cannot do something. Turn on [diagnostics](obser
 | `0x0119` | listen-only before any multicast producer | open an input-only or owner connection first |
 | `0x0114` to `0x0116` | the electronic key differs | see [electronic keys](../reference/configuration.md#electronic-keys) |
 | the connection times out | datagrams are lost | check UDP 2222 in both directions; use a slower interval |
+
+## A client that does not follow the protocol
+
+Turn on `anomalyReports(true)`. Each `SECURITY_MALFORMED` event then names a report line that you can send to the
+maintainers. See [report a protocol anomaly](report-a-protocol-anomaly.md).

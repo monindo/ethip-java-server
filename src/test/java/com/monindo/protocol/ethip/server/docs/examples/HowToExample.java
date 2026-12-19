@@ -66,6 +66,7 @@ class HowToExample {
     /** The address of a real network: compiles only. */
     void startTheServer(TagStore tags, WritePolicy policy) throws IOException {
         EthipServer server = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(new InetSocketAddress("192.0.2.20", 44818))
                 .identity(identity)
                 .assembly(new AssemblyObject(100, 32))
@@ -89,6 +90,7 @@ class HowToExample {
         WritePolicy policy = WritePolicy.builder().allowAssembly(150).build();
 
         EthipServer.Builder builder = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(bind)
                 .identity(identity)
                 .policy(policy)
@@ -109,6 +111,7 @@ class HowToExample {
         WritePolicy policy = WritePolicy.builder().allowReset().build();
 
         EthipServer.Builder builder = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(bind)
                 .identity(identity)
                 .policy(policy)
@@ -126,6 +129,7 @@ class HowToExample {
     @Test
     void restrictAccess() throws IOException {
         EthipServer.Builder builder = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(bind)
                 .identity(identity)
                 .allowPeers(new IpNetwork(InetAddress.getByName("192.0.2.10"), 32))
@@ -148,6 +152,7 @@ class HowToExample {
     @Test
     void observe() {
         EthipServer.Builder builder = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(bind)
                 .identity(identity)
                 .diagnostics(event -> {

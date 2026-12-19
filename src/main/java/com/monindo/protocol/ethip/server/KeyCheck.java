@@ -3,7 +3,11 @@ package com.monindo.protocol.ethip.server;
 /**
  * How the server compares the electronic key of a connection request with its identity. An originator sends a key to
  * say which device it expects. A field of the key that is 0 accepts every value. A request without a key is not
- * checked.
+ * checked. Set it with {@link EthipServer.Builder#keyCheck(KeyCheck)}.
+ *
+ * <p>The server refuses a key that does not match with a connection failure, and emits a
+ * {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#SECURITY_REFUSED SECURITY_REFUSED} event. The
+ * event gives the key, the identity and the setting that accepts the key.
  */
 public enum KeyCheck {
 

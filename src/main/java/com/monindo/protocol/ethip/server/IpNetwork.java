@@ -4,7 +4,11 @@ import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.Objects;
 
-/** An address block of the peer allow-list. */
+/**
+ * An address block of the peer allow-list, for example 192.0.2.0/24. Give it to
+ * {@link EthipServer.Builder#allowPeers(IpNetwork)}. An IPv4 block never holds an IPv6 address. Two blocks are equal
+ * when they have the same address and prefix.
+ */
 public final class IpNetwork {
 
     private final byte[] address;
@@ -14,7 +18,9 @@ public final class IpNetwork {
      * Creates a block.
      *
      * @param address first address of the block
-     * @param prefix  number of leading bits that must match
+     * @param prefix  number of leading bits that must match: 0 to 32 for IPv4, 0 to 128 for IPv6
+     * @throws IllegalArgumentException if {@code prefix} is out of range
+     * @throws NullPointerException     if {@code address} is {@code null}
      */
     public IpNetwork(InetAddress address, int prefix) {
         this.address = Objects.requireNonNull(address, "address").getAddress();

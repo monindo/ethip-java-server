@@ -21,7 +21,7 @@ Central:
 <dependency>
     <groupId>com.monindo.protocol</groupId>
     <artifactId>ethip-server</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
 </dependency>
 ```
 
@@ -108,6 +108,7 @@ Port 44818 is the port of EtherNet/IP. Then build and start:
 
 ```java
 EthipServer server = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(bind)
         .identity(identity)
         .assembly(input)
@@ -121,6 +122,9 @@ server.start();
 ```
 
 The server runs on its own threads. Keep your program alive, for example with `Thread.currentThread().join()`.
+
+`anomalyReports(true)` asks the server to log a report line when a client does not follow the protocol. You can
+paste the line into an issue: see [report a protocol anomaly](../how-to/report-a-protocol-anomaly.md).
 
 ## Step 6: talk to it
 

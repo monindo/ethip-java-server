@@ -4,17 +4,23 @@ import com.monindo.protocol.ethip.CipType;
 import java.util.Objects;
 
 /**
- * One member of a structure.
+ * One member of a structure. Use the factories: {@link #atomic atomic}, {@link #array array}, {@link #bool bool}
+ * and {@link #structure structure}.
  *
- * @param name      member name
- * @param type      symbol type word
- * @param info      array size of an array, bit number of a BOOL, else 0
+ * @param name      member name, 1 to 40 characters
+ * @param type      symbol type word: the type code, bit 13 for an array, bit 15 and the template id for a structure
+ * @param info      array size of an array, bit number of a BOOL, else 0; 0 to 0xFFFF
  * @param offset    offset in the structure, in octets
  * @param structure definition of a structure member, or {@code null}
  */
 public record StructureMember(String name, int type, int info, int offset, StructureDefinition structure) {
 
-    /** Checks the fields. */
+    /**
+     * Checks the fields.
+     *
+     * @throws IllegalArgumentException if {@code name}, {@code info} or {@code offset} is out of range
+     * @throws NullPointerException     if {@code name} is {@code null}
+     */
     public StructureMember {
         Objects.requireNonNull(name, "name");
         if (name.isEmpty() || name.length() > 40 || offset < 0 || info < 0 || info > 0xFFFF) {
@@ -23,7 +29,7 @@ public record StructureMember(String name, int type, int info, int offset, Struc
     }
 
     /**
-     * A single atomic value. Use {@link #bool} for a BOOL.
+     * A single atomic value. Use {@link #bool bool} for a BOOL.
      *
      * @param name   member name
      * @param type   data type
@@ -48,12 +54,13 @@ public record StructureMember(String name, int type, int info, int offset, Struc
     }
 
     /**
-     * A BOOL: one bit of a hidden octet of the structure.
+     * A BOOL: one bit of an octet of the structure. Up to 8 BOOL members can share one octet.
      *
      * @param name   member name
      * @param bit    bit number, 0 to 7
      * @param offset offset of the octet
      * @return the member
+     * @throws IllegalArgumentException if {@code bit} is out of range
      */
     public static StructureMember bool(String name, int bit, int offset) {
         if (bit < 0 || bit > 7) {

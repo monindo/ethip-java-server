@@ -75,6 +75,7 @@ InetSocketAddress bind = new InetSocketAddress("192.0.2.20", 44818);
 
 ```java
 EthipServer.Builder builder = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(bind)
         .identity(identity)
         .policy(policy)

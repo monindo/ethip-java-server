@@ -3,8 +3,13 @@ package com.monindo.protocol.ethip.server;
 import com.monindo.protocol.ethip.CipData;
 
 /**
- * Tells the application about the I/O connections of a server. The calls run on the callback executor, never on the
- * I/O thread. A slow listener gets the latest run state and output data, not every change.
+ * Tells the application about the I/O connections of a server. Give it to
+ * {@link EthipServer.Builder#ioListener(IoListener)}. Each method has an empty default: implement the ones you need.
+ * {@snippet class=JavadocSnippetsTest region=io}
+ *
+ * <p>The calls run on the callback executor, never on the I/O thread. A slow listener gets the latest run state and
+ * output data, not every change: do not use the calls to count datagrams. An exception that the listener throws
+ * does not stop the connection.
  */
 public interface IoListener {
 
@@ -19,9 +24,9 @@ public interface IoListener {
     }
 
     /**
-     * One I/O connection.
+     * One I/O connection, as the listener sees it. Use it to tell two connections apart.
      *
-     * @param peer        address of the originator
+     * @param peer        address of the originator, as text
      * @param type        what it may do
      * @param outputPoint the output assembly instance, or the heartbeat point
      * @param inputPoint  the input assembly instance
@@ -58,11 +63,11 @@ public interface IoListener {
     }
 
     /**
-     * A connection ended: closed, timed out or server closed. The output assembly keeps its last data: the
-     * application puts its outputs in their safe state here.
+     * A connection ended: closed by the originator, timed out, or ended by {@link EthipServer#close()}. The output
+     * assembly keeps its last data: the application puts its outputs in their safe state here.
      *
      * @param connection the connection
-     * @param reason     why it ended
+     * @param reason     why it ended, as text for a log, for example {@code timed out}
      */
     default void ended(Connection connection, String reason) {
     }

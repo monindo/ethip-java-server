@@ -25,6 +25,7 @@ Reference. See also [how to troubleshoot](../how-to/troubleshoot.md).
 | `slot(number)` | 0 | the slot that a routed request must name |
 | `callbackExecutor(executor)` | an executor that the server owns | runs `onReset`, `onTagWrite`, `onAssemblyWrite` |
 | `diagnostics(listener)` | none | receives diagnostic events |
+| `anomalyReports(enabled)` | false | logs a report line when a client does not follow the protocol, see [report a protocol anomaly](../how-to/report-a-protocol-anomaly.md) |
 
 The server opens no socket before `start`. It opens UDP port 2222 only when an I/O connection is declared.
 

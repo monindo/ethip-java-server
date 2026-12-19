@@ -8,6 +8,7 @@ import com.monindo.protocol.ethip.codec.IdentityItem;
 import com.monindo.protocol.ethip.codec.Octets;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
 import com.monindo.protocol.ethip.server.IpNetwork;
+import com.monindo.protocol.ethip.support.MessageRedaction;
 import com.monindo.protocol.ethip.support.RateLimiter;
 import com.monindo.protocol.ethip.transport.EventLoop;
 import com.monindo.protocol.ethip.transport.FramedTcp;
@@ -60,7 +61,16 @@ public final class Network {
 
     private static final int PORT_ATTEMPTS = 16;
 
-    /** Binds TCP and UDP on one port. Call on the loop thread. */
+    /**
+     * Binds TCP and UDP on one port. Call on the loop thread.
+     *
+     * @param loop    the loop that owns the sockets
+     * @param context the configuration of the server
+     * @param allowed the networks that may connect; empty for all
+     * @param bind    the local address; port 0 for a free port, for tests
+     * @return the network, serving
+     * @throws IOException if a socket cannot be opened or bound
+     */
     public static Network open(EventLoop loop, ServerContext context, List<IpNetwork> allowed,
             InetSocketAddress bind) throws IOException {
         // With port 0 the free TCP port can be taken on UDP: take another one.
@@ -128,11 +138,16 @@ public final class Network {
         }
     }
 
+    /** {@return the address of the TCP socket} */
     public InetSocketAddress address() {
         return tcpAddress;
     }
 
-    /** The address of the I/O socket, or {@code null} without I/O connection points. */
+    /**
+     * The address of the I/O socket, or {@code null} without I/O connection points.
+     *
+     * @return the address, or {@code null}
+     */
     public InetSocketAddress ioAddress() {
         return io == null ? null : io.localAddress();
     }
@@ -160,7 +175,7 @@ public final class Network {
             channel.close();
             return;
         }
-        Peer peer = new Peer(from, remote.toString(), (InetSocketAddress) channel.getLocalAddress());
+        Peer peer = new Peer(remote, (InetSocketAddress) channel.getLocalAddress());
         peer.tcp = FramedTcp.accepted(loop, channel,
                 new FramedTcp.Bounds(context.config().limits().encapsulationDataOctets(), MAX_PENDING_SEND,
                         context.config().limits().partialMessageTimeout()), peer);
@@ -180,6 +195,7 @@ public final class Network {
         loop.schedule(SWEEP, this::sweep);
     }
 
+    /** Ends the I/O connections, closes the sockets and the TCP connections of the clients. */
     public void close() {
         dispatcher.closeIo();
         if (io != null) {
@@ -218,6 +234,11 @@ public final class Network {
     }
 
     private void datagram(InetSocketAddress from, byte[] octets) {
+        context.receive(from, () -> octets, MessageRedaction.Layer.ENCAPSULATION, "udp",
+                () -> handleDatagram(from, octets));
+    }
+
+    private void handleDatagram(InetSocketAddress from, byte[] octets) {
         if (!allows(from.getAddress())) {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, from.toString(),
                     "datagram dropped: peer outside EthipServer.Builder.allowPeers");
@@ -283,20 +304,26 @@ public final class Network {
     /** One TCP connection of a client. */
     private final class Peer implements FramedTcp.Listener {
 
+        private final InetSocketAddress remote;
         private final InetAddress address;
         private final String name;
         private final InetSocketAddress local;
         private FramedTcp tcp;
         private long handle;
 
-        private Peer(InetAddress address, String name, InetSocketAddress local) {
-            this.address = address;
-            this.name = name;
+        private Peer(InetSocketAddress remote, InetSocketAddress local) {
+            this.remote = remote;
+            this.address = remote.getAddress();
+            this.name = remote.toString();
             this.local = local;
         }
 
         @Override
         public void message(Encapsulation m) {
+            context.receive(remote, m::encode, MessageRedaction.Layer.ENCAPSULATION, "tcp", () -> handle(m));
+        }
+
+        private void handle(Encapsulation m) {
             if (m.options() != 0) {
                 context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_UNEXPECTED, name, "non-zero options");
             }

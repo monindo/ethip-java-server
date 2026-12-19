@@ -22,6 +22,7 @@ WritePolicy policy = WritePolicy.builder().allowAssembly(150).build();
 
 ```java
 EthipServer.Builder builder = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(bind)
         .identity(identity)
         .policy(policy)

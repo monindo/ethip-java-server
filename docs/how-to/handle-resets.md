@@ -16,6 +16,7 @@ The server answers success and calls your code. It does not restart anything by 
 
 ```java
 EthipServer.Builder builder = EthipServer.builder()
+        .anomalyReports(true)
         .bindAddress(bind)
         .identity(identity)
         .policy(policy)

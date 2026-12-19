@@ -29,6 +29,7 @@ class IoAdapterExample {
     void declareTheConnections(InetSocketAddress bind, DeviceIdentity identity, WritePolicy policy,
             AssemblyObject input, AssemblyObject output, AssemblyObject config, IoListener listener) {
         EthipServer.Builder builder = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(bind)
                 .identity(identity)
                 .policy(policy)
@@ -43,6 +44,7 @@ class IoAdapterExample {
     void howTo(DeviceIdentity identity, AssemblyObject input, AssemblyObject output, AssemblyObject config,
             WritePolicy policy, IoListener listener) {
         EthipServer server = EthipServer.builder()
+                .anomalyReports(true)
                 .bindAddress(new InetSocketAddress("192.0.2.20", 44818))
                 .identity(identity)
                 .policy(policy)
@@ -92,6 +94,7 @@ class IoAdapterExample {
         try (DatagramSocket originator = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
             System.setOut(new PrintStream(captured, true));
             EthipServer.Builder builder = EthipServer.builder()
+                    .anomalyReports(true)
                     .bindAddress(bind)
                     .identity(identity)
                     .policy(policy)

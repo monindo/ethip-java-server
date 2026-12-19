@@ -55,20 +55,33 @@ public final class Connections {
             this.timeoutNanos = Math.max(MILLI, open.otRpiMicros() * 1_000 * (4L << open.timeoutMultiplier()));
         }
 
+        /** {@return the connection id of the replies} */
         public long toId() {
             return toId;
         }
 
+        /** {@return the octets that a reply can hold: the connection size less the sequence count} */
         public int replyRoom() {
             return toSize - 2;
         }
 
-        /** The reply already sent for this sequence count, or {@code null} for a new request. */
+        /**
+         * The reply already sent for this sequence count, or {@code null} for a new request.
+         *
+         * @param sequence the sequence count of the request
+         * @return the reply, or {@code null}
+         */
         public CipData duplicate(int sequence) {
             lastActivity = System.nanoTime();
             return sequence == lastSequence ? lastReply : null;
         }
 
+        /**
+         * Keeps the reply to a request, to send it again for a duplicate.
+         *
+         * @param sequence the sequence count of the request
+         * @param reply    the reply
+         */
         public void answered(int sequence, CipData reply) {
             lastSequence = sequence;
             lastReply = reply;
@@ -98,6 +111,7 @@ public final class Connections {
         } while (otId == 0 || byId.containsKey(otId));
         byId.put(otId, new Connection(caller, request, otId));
         context.diagnostics().emit(DiagnosticEvent.Type.CONNECTION_OPENED, caller.address(), "class 3");
+        context.opened(caller.remote(), request.triad().vendorId());
         return new ConnectionManager.Opened(otId, request.toConnectionId(), request.triad(), request.otRpiMicros(),
                 request.toRpiMicros());
     }
@@ -173,7 +187,13 @@ public final class Connections {
         remove(c, "closed");
     }
 
-    /** The connection of a connected message, only on the session that opened it. */
+    /**
+     * The connection of a connected message, only on the session that opened it.
+     *
+     * @param otId    the connection id of the requests
+     * @param session the TCP session of the message
+     * @return the connection, or {@code null}
+     */
     public Connection lookup(long otId, Object session) {
         Connection c = byId.get(otId);
         return c != null && c.session == session ? c : null;
@@ -184,17 +204,27 @@ public final class Connections {
         context.diagnostics().emit(DiagnosticEvent.Type.CONNECTION_CLOSED, c.peer, reason);
     }
 
+    /**
+     * Closes the connections of a TCP session that ended.
+     *
+     * @param session the session
+     */
     public void endSession(Object session) {
         List.copyOf(byId.values()).stream().filter(c -> c.session == session)
                 .forEach(c -> remove(c, "session ended"));
     }
 
-    /** Closes the connections that received nothing for too long. */
+    /**
+     * Closes the connections that received nothing for too long.
+     *
+     * @param nowNanos the {@link System#nanoTime()} of now
+     */
     public void expire(long nowNanos) {
         List.copyOf(byId.values()).stream().filter(c -> nowNanos - c.lastActivity > c.timeoutNanos)
                 .forEach(c -> remove(c, "timed out"));
     }
 
+    /** {@return the number of open connections} */
     public int size() {
         return byId.size();
     }
