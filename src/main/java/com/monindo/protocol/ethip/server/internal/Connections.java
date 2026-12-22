@@ -2,12 +2,9 @@ package com.monindo.protocol.ethip.server.internal;
 
 import com.monindo.protocol.ethip.CipData;
 import com.monindo.protocol.ethip.CipPath;
-import com.monindo.protocol.ethip.MalformedMessageException;
 import com.monindo.protocol.ethip.codec.ConnectionManager;
-import com.monindo.protocol.ethip.codec.EPath;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
 import java.security.SecureRandom;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,14 +17,6 @@ public final class Connections {
     private static final int MIN_CONNECTION_SIZE = 16;
     private static final int TRANSPORT_CLASS_3 = 3;
     private static final int POINT_TO_POINT = 2;
-    private static final int CONNECTION_IN_USE = 0x0100;
-    private static final int TRANSPORT_NOT_SUPPORTED = 0x0103;
-    private static final int NOT_FOUND = 0x0107;
-    private static final int INVALID_PARAMETER = 0x0108;
-    private static final int INVALID_SIZE = 0x0109;
-    private static final int RPI_NOT_SUPPORTED = 0x0111;
-    private static final int OUT_OF_CONNECTIONS = 0x0113;
-    private static final int INVALID_PATH = 0x0117;
     private static final long MILLI = 1_000_000L;
 
     /** One open connection. */
@@ -118,30 +107,30 @@ public final class Connections {
 
     private void check(Caller caller, ConnectionManager.ForwardOpen request) {
         if ((request.transportTrigger() & 0x0F) != TRANSPORT_CLASS_3) {
-            throw failure(TRANSPORT_NOT_SUPPORTED);
+            throw Refusal.connectionFailure(ConnectionManager.TRANSPORT_NOT_SUPPORTED);
         }
         checkPath(caller, request.connectionPath());
         int shift = request.large() ? 29 : 13;
         if ((request.otParameters() >>> shift & 3) != POINT_TO_POINT
                 || (request.toParameters() >>> shift & 3) != POINT_TO_POINT) {
-            throw failure(INVALID_PARAMETER);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PARAMETER);
         }
         for (int size : new int[] {request.otSize(), request.toSize()}) {
             if (size < MIN_CONNECTION_SIZE || size > MAX_CONNECTION_SIZE
                     || size > context.config().limits().encapsulationDataOctets() - 32) {
-                throw failure(INVALID_SIZE);
+                throw Refusal.connectionFailure(ConnectionManager.INVALID_SIZE);
             }
         }
         if (request.otRpiMicros() == 0 || request.toRpiMicros() == 0 || request.timeoutMultiplier() > 7) {
-            throw failure(RPI_NOT_SUPPORTED);
+            throw Refusal.connectionFailure(ConnectionManager.RPI_NOT_SUPPORTED);
         }
         if (find(request.triad()) != null || ioHolds.test(request.triad())) {
-            throw failure(CONNECTION_IN_USE);
+            throw Refusal.connectionFailure(ConnectionManager.CONNECTION_IN_USE);
         }
         if (byId.size() >= context.config().limits().class3Connections()) {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_OVERLOAD, caller.address(),
                     "connection table full; see ServerLimits class3Connections");
-            throw failure(OUT_OF_CONNECTIONS);
+            throw Refusal.connectionFailure(ConnectionManager.OUT_OF_CONNECTIONS);
         }
     }
 
@@ -150,28 +139,11 @@ public final class Connections {
      * then class 2 instance 1.
      */
     private void checkPath(Caller caller, CipData path) {
-        List<CipPath.Segment> segments;
-        try {
-            segments = new ArrayList<>(EPath.decode(path.bytes()).segments());
-        } catch (MalformedMessageException e) {
-            throw ElectronicKeys.unreadable(context, caller, path, INVALID_PATH);
-        }
-        if (!segments.isEmpty() && segments.get(0) instanceof CipPath.Port port) {
-            if (port.port() != 1 || port.link().length() != 1
-                    || port.link().unsigned(0, 1) != context.config().slot()) {
-                throw failure(INVALID_PATH);
-            }
-            segments.remove(0);
-        }
-        ElectronicKeys.take(context, caller, segments);
+        List<CipPath.Segment> segments = ConnectionPaths.application(context, caller, path);
         if (!segments.equals(List.of(new CipPath.Logical(CipPath.LogicalType.CLASS, 2),
                 new CipPath.Logical(CipPath.LogicalType.INSTANCE, 1)))) {
-            throw failure(INVALID_PATH);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PATH);
         }
-    }
-
-    private static Refusal failure(int extended) {
-        return new Refusal(Refusal.CONNECTION_FAILURE, extended);
     }
 
     private Connection find(ConnectionManager.Triad triad) {
@@ -182,7 +154,7 @@ public final class Connections {
     void close(Caller caller, ConnectionManager.Triad triad) {
         Connection c = find(triad);
         if (c == null || !c.peer.equals(caller.address())) {
-            throw failure(NOT_FOUND);
+            throw Refusal.connectionFailure(ConnectionManager.CONNECTION_NOT_FOUND);
         }
         remove(c, "closed");
     }

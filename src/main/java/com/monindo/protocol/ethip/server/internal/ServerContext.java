@@ -2,6 +2,7 @@ package com.monindo.protocol.ethip.server.internal;
 
 import com.monindo.protocol.ethip.DeviceIdentity;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
+import com.monindo.protocol.ethip.server.WriteHandler;
 import com.monindo.protocol.ethip.server.AssemblyObject;
 import com.monindo.protocol.ethip.server.IoListener;
 import com.monindo.protocol.ethip.server.KeyCheck;
@@ -14,6 +15,7 @@ import com.monindo.protocol.ethip.support.Diagnostics;
 import com.monindo.protocol.ethip.support.MessageRedaction;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,33 +34,58 @@ public final class ServerContext {
     private static final int PENDING_LIMIT = 256;
 
     /**
-     * What the application configured.
+     * What the server was built with.
      *
-     * @param identity                the identity of the device
-     * @param policy                  what clients may change
-     * @param limits                  the bounds of the server
-     * @param assemblies              the assembly objects, by instance; copied
-     * @param tags                    the tag store, when the server offers tags
-     * @param programName             the program name that the server gives to Logix tag clients
-     * @param ignoreDataAfterTagWrite true to accept a Write Tag request with octets after its declared values
-     * @param networkInterface        the values of the TCP/IP Interface and Ethernet Link objects
-     * @param slot                    the backplane slot that routed requests name
-     * @param onReset                 runs when a client resets the Identity object
-     * @param onTagWrite              receives the name of each tag that a client writes
-     * @param onAssemblyWrite         receives the instance of each assembly that a client writes
-     * @param io                      the I/O connection points
-     * @param keyCheck                how the server checks an electronic key
+     * @param device        what the server says it is
+     * @param policy        which state changes are allowed
+     * @param limits        the bounds
+     * @param assemblies    the Assembly instances by number
+     * @param tags          the tag store of the tag server, if any
+     * @param actions       the code of the application that a request can run
+     * @param io            the class 1 settings
+     * @param compatibility what the server accepts from peers that do not follow the protocol
      */
-    public record Config(DeviceIdentity identity, WritePolicy policy, ServerLimits limits,
-            Map<Integer, AssemblyObject> assemblies, Optional<TagStore> tags,
-            String programName, boolean ignoreDataAfterTagWrite, NetworkInterface networkInterface, int slot,
-            Runnable onReset, Consumer<String> onTagWrite, Consumer<Integer> onAssemblyWrite, IoConfig io,
-            KeyCheck keyCheck) {
+    public record Config(Device device, WritePolicy policy, ServerLimits limits,
+            Map<Integer, AssemblyObject> assemblies, Optional<TagStore> tags, Actions actions, IoConfig io,
+            Compatibility compatibility) {
 
-        /** Copies the assemblies. */
+        /** Copies the collections. */
         public Config {
             assemblies = Map.copyOf(assemblies);
         }
+    }
+
+    /**
+     * What the server says it is.
+     *
+     * @param identity         the identity of the Identity object
+     * @param programName      the program name of the tag server
+     * @param networkInterface the values of the Ethernet Link object
+     * @param slot             the backplane slot
+     */
+    public record Device(DeviceIdentity identity, String programName, NetworkInterface networkInterface, int slot) {
+    }
+
+    /**
+     * The code of the application that a request can run.
+     *
+     * @param onReset             runs for an allowed Reset
+     * @param onTagWrite          runs after a tag write
+     * @param onAssemblyWrite     runs after an assembly write
+     * @param writeHandler        decides each write, if any
+     * @param writeHandlerTimeout longest wait for that decision
+     */
+    public record Actions(Runnable onReset, Consumer<String> onTagWrite, Consumer<Integer> onAssemblyWrite,
+            Optional<WriteHandler> writeHandler, Duration writeHandlerTimeout) {
+    }
+
+    /**
+     * What the server accepts from peers that do not follow the protocol.
+     *
+     * @param ignoreDataAfterTagWrite whether extra octets after a tag write are ignored
+     * @param keyCheck                how an electronic key is compared
+     */
+    public record Compatibility(boolean ignoreDataAfterTagWrite, KeyCheck keyCheck) {
     }
 
     /**

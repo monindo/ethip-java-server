@@ -196,9 +196,15 @@ class LogixServerTest {
         assertThat(status(wire.request(TagCodec.WRITE, tag("Flags"), data))).isEqualTo(0x15);
         assertThat(tags.get("Flags").elements()).containsExactly(new CipValue.Integral(CipType.DINT, 0));
         List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> refused = new java.util.concurrent.CopyOnWriteArrayList<>();
         try (EthipServer lenient = EthipServerTest.builder().tags(tags).ignoreDataAfterTagWrite(true)
                 .policy(WritePolicy.builder().allowTag("Flags").build()).build();
-                EthipServer strict = EthipServerTest.builder().tags(tags).diagnostics(e -> seen.add(e.detail()))
+                EthipServer strict = EthipServerTest.builder().tags(tags).diagnostics(e -> {
+                    seen.add(e.detail());
+                    if (e.detail().startsWith("write refused")) {
+                        refused.add(e.peer());
+                    }
+                })
                         .policy(WritePolicy.builder().allowTag("Flags").build()).build()) {
             lenient.start();
             strict.start();
@@ -211,6 +217,7 @@ class LogixServerTest {
                 }
                 assertThat(seen).anyMatch(d -> d.contains("ignoreDataAfterTagWrite(true)"))
                         .anyMatch(d -> d.contains("write refused: Speed") && d.contains("allowTag"));
+                assertThat(refused).hasSize(2).allMatch(peer -> peer.contains("127.0.0.1"));
             }
             try (Wire other = Wire.registered(lenient.address())) {
                 assertThat(status(other.request(TagCodec.WRITE, tag("Flags"), data))).isZero();
@@ -415,6 +422,33 @@ class LogixServerTest {
                 new Octets.Writer().u16(300).toData()));
         assertThat(status(reply)).isEqualTo(6);
         assertThat(reply.data().length()).isLessThanOrEqualTo(98 - 4);
+    }
+
+    @Test
+    void programsShareTheInstanceIdsOfTheControllerScope() {
+        TagStore store = new TagStore();
+        store.define("Program:A.x", CipType.DINT);
+        store.define("y", CipType.DINT);
+        store.define("Program:B.z", CipType.DINT);
+        store.define("Program:A.w", CipType.DINT);
+        store.define("v", CipType.DINT);
+        assertThat(store.programs()).containsExactly(java.util.Map.entry("Program:A", 1),
+                java.util.Map.entry("Program:B", 3));
+        assertThat(store.find("y").orElseThrow().instanceId()).isEqualTo(2);
+        assertThat(store.find("v").orElseThrow().instanceId()).isEqualTo(4);
+        assertThatThrownBy(() -> store.programs().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void aRefusedDefinitionRegistersNoTemplate() {
+        StructureDefinition first = new StructureDefinition(0x300, "First", 1, 4,
+                List.of(StructureMember.atomic("a", CipType.DINT, 0)));
+        assertThatThrownBy(() -> tags.define("Flags", first, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(tags.structure(0x300)).isEmpty();
+        StructureDefinition second = new StructureDefinition(0x300, "Second", 2, 4,
+                List.of(StructureMember.atomic("b", CipType.DINT, 0)));
+        tags.define("Later", second, 0);
+        assertThat(tags.structure(0x300)).contains(second);
     }
 
     @Test

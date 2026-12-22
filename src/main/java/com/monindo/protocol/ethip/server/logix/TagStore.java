@@ -7,6 +7,7 @@ import com.monindo.protocol.ethip.TagValue;
 import com.monindo.protocol.ethip.codec.TagCodec;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,8 @@ public final class TagStore {
     private final Map<Integer, StructureDefinition> structures = new LinkedHashMap<>();
     /** Number of tags of each program. */
     private final Map<String, Integer> programs = new LinkedHashMap<>();
+    /** The instance id of each program in the controller scope. */
+    private final Map<String, Integer> programEntries = new LinkedHashMap<>();
     /** Controller tags and programs: they share one sequence of instance ids. */
     private int controllerSymbols;
     private int octets;
@@ -93,21 +96,24 @@ public final class TagStore {
      *                                  8 levels deep, or for the causes of {@link #define(String, CipType)}
      */
     public synchronized void define(String name, StructureDefinition structure, int count) {
-        register(structure, 0);
+        // Kept only when the tag is accepted: a refused definition must not take its template ids.
+        Map<Integer, StructureDefinition> registered = new LinkedHashMap<>(structures);
+        register(registered, structure, 0);
         add(name, 0x8000 | structure.templateId() | (count > 0 ? 0x2000 : 0), structure.size(), Math.max(1, count),
                 count > 0, structure);
+        structures.putAll(registered);
     }
 
-    private void register(StructureDefinition definition, int depth) {
+    private static void register(Map<Integer, StructureDefinition> into, StructureDefinition definition, int depth) {
         if (depth > 8) {
             throw new IllegalArgumentException("structures nested too deeply");
         }
-        StructureDefinition known = structures.putIfAbsent(definition.templateId(), definition);
+        StructureDefinition known = into.putIfAbsent(definition.templateId(), definition);
         if (known != null && !known.equals(definition)) {
             throw new IllegalArgumentException("two structures with template id " + definition.templateId());
         }
         definition.members().stream().map(StructureMember::structure).filter(Objects::nonNull)
-                .forEach(s -> register(s, depth + 1));
+                .forEach(s -> register(into, s, depth + 1));
     }
 
     private void add(String name, int symbolType, int elementSize, int count, boolean array,
@@ -132,6 +138,9 @@ public final class TagStore {
         if (program == null || !programs.containsKey(program)) {
             // A controller tag, or the entry of a new program in the controller scope.
             controllerSymbols++;
+            if (program != null) {
+                programEntries.put(program, controllerSymbols);
+            }
         }
         if (program != null) {
             programs.put(program, instance);
@@ -258,6 +267,17 @@ public final class TagStore {
      */
     public synchronized Optional<StructureDefinition> structure(int templateId) {
         return Optional.ofNullable(structures.get(templateId));
+    }
+
+    /**
+     * The programs that hold tags, each with its instance id in the tag list of the controller scope. A program gets
+     * its id when its first tag is defined. Controller tags and programs share one sequence of ids: after the
+     * controller tag {@code Count}, then the tag {@code Program:Main.Speed}, the program {@code Program:Main} has id 2.
+     *
+     * @return a copy: program names with their {@code Program:} prefix, in the order of their ids
+     */
+    public synchronized Map<String, Integer> programs() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(programEntries));
     }
 
     /**

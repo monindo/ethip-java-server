@@ -1,5 +1,6 @@
 package com.monindo.protocol.ethip.server.internal;
 
+import com.monindo.protocol.ethip.codec.ConnectionManager;
 import com.monindo.protocol.ethip.CipData;
 import com.monindo.protocol.ethip.CipPath;
 import com.monindo.protocol.ethip.DeviceIdentity;
@@ -10,10 +11,6 @@ import java.util.List;
 /** The electronic key of a connection path, compared with the identity of the server. */
 final class ElectronicKeys {
 
-    private static final int VENDOR_OR_PRODUCT = 0x0114;
-    private static final int DEVICE_TYPE = 0x0115;
-    private static final int REVISION = 0x0116;
-    private static final int INVALID_SEGMENT = 0x0315;
     private static final int KEY_SEGMENT = 0x34;
 
     private ElectronicKeys() {
@@ -38,23 +35,23 @@ final class ElectronicKeys {
         boolean keyed = path.length() > 0 && path.unsigned(0, 1) == KEY_SEGMENT
                 || path.length() > 2 && path.unsigned(0, 1) == 1 && path.unsigned(2, 1) == KEY_SEGMENT;
         if (!keyed) {
-            return new Refusal(Refusal.CONNECTION_FAILURE, otherwise);
+            return new Refusal(ConnectionManager.CONNECTION_FAILURE, otherwise);
         }
         context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, caller.address(),
                 "connection refused: unreadable electronic key; only key format 4 is read, no setting accepts "
                         + "another one");
-        return new Refusal(Refusal.CONNECTION_FAILURE, INVALID_SEGMENT);
+        return new Refusal(ConnectionManager.CONNECTION_FAILURE, ConnectionManager.INVALID_SEGMENT);
     }
 
     private static void check(ServerContext context, Caller caller, CipPath.ElectronicKey key) {
-        DeviceIdentity own = context.config().identity();
-        KeyCheck rule = context.config().keyCheck();
+        DeviceIdentity own = context.config().device().identity();
+        KeyCheck rule = context.config().compatibility().keyCheck();
         int status = mismatch(key, own, rule);
         if (status != 0) {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, caller.address(),
                     "electronic key: wrong " + field(status) + "; " + remedy(status, key, own) + "; "
                             + describe(key, own));
-            throw new Refusal(Refusal.CONNECTION_FAILURE, status);
+            throw new Refusal(ConnectionManager.CONNECTION_FAILURE, status);
         }
         if (mismatch(key, own, KeyCheck.STRICT) != 0) {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_UNEXPECTED, caller.address(),
@@ -68,12 +65,12 @@ final class ElectronicKeys {
             return 0;
         }
         if (differs(key.vendorId(), own.vendorId()) || differs(key.productCode(), own.productCode())) {
-            return VENDOR_OR_PRODUCT;
+            return ConnectionManager.KEY_WRONG_VENDOR_OR_PRODUCT;
         }
         if (differs(key.deviceType(), own.deviceType())) {
-            return DEVICE_TYPE;
+            return ConnectionManager.KEY_WRONG_DEVICE_TYPE;
         }
-        return rule == KeyCheck.STRICT && wrongRevision(key, own) ? REVISION : 0;
+        return rule == KeyCheck.STRICT && wrongRevision(key, own) ? ConnectionManager.KEY_WRONG_REVISION : 0;
     }
 
     private static boolean wrongRevision(CipPath.ElectronicKey key, DeviceIdentity own) {
@@ -90,8 +87,8 @@ final class ElectronicKeys {
 
     private static String field(int status) {
         return switch (status) {
-            case VENDOR_OR_PRODUCT -> "vendor/product";
-            case DEVICE_TYPE -> "device type";
+            case ConnectionManager.KEY_WRONG_VENDOR_OR_PRODUCT -> "vendor/product";
+            case ConnectionManager.KEY_WRONG_DEVICE_TYPE -> "device type";
             default -> "revision";
         };
     }
@@ -105,7 +102,7 @@ final class ElectronicKeys {
     }
 
     private static String remedy(int status, CipPath.ElectronicKey key, DeviceIdentity own) {
-        if (status == REVISION && mismatch(key, own, KeyCheck.ANY_REVISION) == 0) {
+        if (status == ConnectionManager.KEY_WRONG_REVISION && mismatch(key, own, KeyCheck.ANY_REVISION) == 0) {
             return "keyCheck(KeyCheck.ANY_REVISION) accepts it";
         }
         return "set identity(...) or keyCheck(KeyCheck.IGNORE)";

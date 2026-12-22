@@ -1,5 +1,6 @@
 package com.monindo.protocol.ethip.server.internal;
 
+import com.monindo.protocol.ethip.codec.ConnectionManager;
 import com.monindo.protocol.ethip.CipData;
 import com.monindo.protocol.ethip.CipStatus;
 import java.io.Serial;
@@ -7,7 +8,6 @@ import java.io.Serial;
 /** Ends the handling of a request with an error status. */
 final class Refusal extends RuntimeException {
 
-    static final int CONNECTION_FAILURE = 0x01;
     static final int INVALID_PARAMETER_VALUE = 0x03;
     static final int PATH_SEGMENT_ERROR = 0x04;
     static final int PATH_UNKNOWN = 0x05;
@@ -50,5 +50,10 @@ final class Refusal extends RuntimeException {
 
     CipData data() {
         return data;
+    }
+
+    /** A refusal of the Connection Manager with its extended status. */
+    static Refusal connectionFailure(int extended) {
+        return new Refusal(ConnectionManager.CONNECTION_FAILURE, extended);
     }
 }

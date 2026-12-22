@@ -8,14 +8,17 @@ import com.monindo.protocol.ethip.codec.MessageRouter;
 import com.monindo.protocol.ethip.codec.Octets;
 import com.monindo.protocol.ethip.codec.TagCodec;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
+import com.monindo.protocol.ethip.server.WriteRequest;
 import com.monindo.protocol.ethip.server.logix.StructureDefinition;
 import com.monindo.protocol.ethip.server.logix.StructureMember;
 import com.monindo.protocol.ethip.server.logix.TagDescriptor;
 import com.monindo.protocol.ethip.server.logix.TagStore;
+import java.util.function.Supplier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** The tag, Symbol, Template and change-counter services. */
@@ -124,9 +127,11 @@ final class LogixService {
     /** The symbols of one scope in instance id order. The controller scope also lists each program. */
     private List<TagDescriptor> symbolsOf(String scope) {
         List<TagDescriptor> out = new ArrayList<>();
-        Set<String> programs = new HashSet<>();
-        int last = 0;
-        for (TagDescriptor t : tags().tags()) {
+        Set<String> listed = new HashSet<>();
+        List<TagDescriptor> all = tags().tags();
+        // Read after the tags, so that it holds the program of each of them.
+        Map<String, Integer> programs = tags().programs();
+        for (TagDescriptor t : all) {
             String own = scopeOf(t.name());
             if (!scope.isEmpty()) {
                 if (own.equals(scope)) {
@@ -135,10 +140,8 @@ final class LogixService {
                 }
             } else if (own.isEmpty()) {
                 out.add(t);
-                last = t.instanceId();
-            } else if (programs.add(own)) {
-                // The store gave this id to the program when it got its first tag.
-                out.add(new TagDescriptor(own, ++last, PROGRAM_TYPE, 0, 1, false, null));
+            } else if (listed.add(own)) {
+                out.add(new TagDescriptor(own, programs.get(own), PROGRAM_TYPE, 0, 1, false, null));
             }
         }
         return out;
@@ -152,9 +155,9 @@ final class LogixService {
         return switch (service) {
             case TagCodec.READ -> read(service, target, r.u16(), 0, r, caller);
             case TagCodec.READ_FRAGMENTED -> read(service, target, r.u16(), r.u32(), r, caller);
-            case TagCodec.WRITE -> write(service, target, r, false);
-            case TagCodec.WRITE_FRAGMENTED -> write(service, target, r, true);
-            case TagCodec.READ_MODIFY_WRITE -> modify(service, target, r);
+            case TagCodec.WRITE -> write(service, target, r, false, caller);
+            case TagCodec.WRITE_FRAGMENTED -> write(service, target, r, true, caller);
+            case TagCodec.READ_MODIFY_WRITE -> modify(service, target, r, caller);
             default -> throw new Refusal(Refusal.SERVICE_NOT_SUPPORTED);
         };
     }
@@ -190,19 +193,20 @@ final class LogixService {
                 partial ? CipStatus.of(Refusal.PARTIAL_TRANSFER) : CipStatus.SUCCESS, w.toData());
     }
 
-    private void requireWrite(Target t) {
+    private void requireWrite(Target t, Caller caller) {
         if (!context.config().policy().allowsTag(t.tag())) {
-            context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, "", "write refused: " + t.tag()
-                    + "; WritePolicy.Builder.allowTag or allowAllTags allows it");
+            context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, caller.address(),
+                    "write refused: " + t.tag() + "; WritePolicy.Builder.allowTag or allowAllTags allows it");
             throw new Refusal(Refusal.PRIVILEGE_VIOLATION);
         }
     }
 
-    private MessageRouter.Reply write(int service, Target t, Octets.Reader r, boolean fragmented) {
+    private MessageRouter.Reply write(int service, Target t, Octets.Reader r, boolean fragmented,
+            Caller caller) {
         TagCodec.Type type = TagCodec.Type.read(r);
         int count = r.u16();
         long offset = fragmented ? r.u32() : 0;
-        requireWrite(t);
+        requireWrite(t, caller);
         if (!type.equals(t.wireType())) {
             throw new Refusal(Refusal.GENERAL_ERROR, TYPE_MISMATCH);
         }
@@ -212,13 +216,13 @@ final class LogixService {
         long total = (long) count * t.element();
         CipData values = r.rest();
         if (!fragmented && values.length() > total) {
-            if (context.config().ignoreDataAfterTagWrite()) {
-                context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_UNEXPECTED, "",
+            if (context.config().compatibility().ignoreDataAfterTagWrite()) {
+                context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_UNEXPECTED, caller.address(),
                         "extra octets after a write of " + t.tag() + " ignored");
                 values = CipData.of(Arrays.copyOf(values.bytes(), (int) total));
             } else {
                 // The setting comes first: the sink cuts long texts.
-                context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_MALFORMED, "",
+                context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_MALFORMED, caller.address(),
                         "write refused, extra octets; EthipServer.Builder.ignoreDataAfterTagWrite(true) accepts: "
                                 + t.tag());
             }
@@ -236,18 +240,23 @@ final class LogixService {
         if (t.bit() >= 0) {
             int mask = 1 << t.bit();
             boolean on = values.unsigned(0, 1) != 0;
-            tags().modify(t.tag(), t.offset(), CipData.of(new byte[] {(byte) (on ? mask : 0)}),
-                    CipData.of(new byte[] {(byte) (on ? 0xFF : ~mask)}));
+            CipData set = CipData.of(new byte[] {(byte) (on ? mask : 0)});
+            CipData keep = CipData.of(new byte[] {(byte) (on ? 0xFF : ~mask)});
+            decide(caller, t, t.offset(), () -> result(t, set, keep));
+            tags().modify(t.tag(), t.offset(), set, keep);
         } else {
-            tags().write(t.tag(), t.offset() + (int) offset, values);
+            int at = t.offset() + (int) offset;
+            CipData stored = values;
+            decide(caller, t, at, () -> stored);
+            tags().write(t.tag(), at, stored);
         }
         changed(t.tag());
         return new MessageRouter.Reply(service, CipStatus.SUCCESS, CipData.empty());
     }
 
-    private MessageRouter.Reply modify(int service, Target t, Octets.Reader r) {
+    private MessageRouter.Reply modify(int service, Target t, Octets.Reader r, Caller caller) {
         int size = r.u16();
-        requireWrite(t);
+        requireWrite(t, caller);
         boolean valid = size == 1 || size == 2 || size == 4 || size == 8 || size == 12;
         if (!valid || size > t.element() || t.structure() != null || t.bit() >= 0
                 || t.type() == CipType.REAL.code() || t.type() == CipType.LREAL.code()) {
@@ -256,13 +265,27 @@ final class LogixService {
         CipData set = r.data(size);
         CipData keep = r.data(size);
         r.end();
+        decide(caller, t, t.offset(), () -> result(t, set, keep));
         tags().modify(t.tag(), t.offset(), set, keep);
         changed(t.tag());
         return new MessageRouter.Reply(service, CipStatus.SUCCESS, CipData.empty());
     }
 
+    private static void decide(Caller caller, Target t, int offset, Supplier<CipData> data) {
+        caller.gate().check(() -> new WriteRequest.Tag(caller.peer(), t.tag(), offset, data.get()));
+    }
+
+    /** The octets that a masked write gives: the set bits added, then the bits outside the keep mask cleared. */
+    private CipData result(Target t, CipData set, CipData keep) {
+        byte[] out = tags().read(t.tag(), t.offset(), set.length()).bytes();
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) ((out[i] | set.unsigned(i, 1)) & keep.unsigned(i, 1));
+        }
+        return CipData.of(out);
+    }
+
     private void changed(String tag) {
-        context.callApplication(() -> context.config().onTagWrite().accept(tag));
+        context.callApplication(() -> context.config().actions().onTagWrite().accept(tag));
     }
 
     // ---- Symbol object

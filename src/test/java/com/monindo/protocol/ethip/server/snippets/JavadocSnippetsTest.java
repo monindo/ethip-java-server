@@ -1,5 +1,9 @@
 package com.monindo.protocol.ethip.server.snippets;
 
+import java.util.concurrent.CompletableFuture;
+import java.net.UnknownHostException;
+import com.monindo.protocol.ethip.server.WriteRequest;
+import com.monindo.protocol.ethip.server.WriteHandler;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.monindo.protocol.ethip.CipData;
@@ -223,4 +227,20 @@ class JavadocSnippetsTest {
         return ExampleSupport.request(server.address(), 0x4D, new CipPath(new TagName(name).segments()),
                 new Octets.Writer().u16(0xC4).u16(1).u32(value).toBytes());
     }
+
+    @Test
+    void writeHandler() throws UnknownHostException {
+        InetAddress hmi = InetAddress.getByName("192.0.2.10");
+        InetSocketAddress from = new InetSocketAddress(hmi, 50_000);
+        InetSocketAddress other = new InetSocketAddress(InetAddress.getByName("192.0.2.11"), 50_000);
+        // @start region=write-handler
+        WriteHandler fromTheHmiOnly = request -> CompletableFuture.completedFuture(request.peer().getAddress().equals(hmi));
+        // @end
+        CipData value = CipData.of(new byte[] {1});
+        assertThat(fromTheHmiOnly.accept(new WriteRequest.Tag(from, "Count", 0, value)).toCompletableFuture().join())
+                .isTrue();
+        assertThat(fromTheHmiOnly.accept(new WriteRequest.Assembly(other, 100, value))
+                .toCompletableFuture().join()).isFalse();
+    }
 }
+

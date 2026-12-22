@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -105,6 +106,8 @@ public final class EthipServer implements AutoCloseable {
         private NetworkInterface networkInterface = NetworkInterface.unspecified();
         private int slot;
         private Executor callbacks;
+        private WriteHandler writeHandler;
+        private Duration writeHandlerTimeout = Duration.ofSeconds(10);
         private DiagnosticListener listener = e -> {
         };
         private Runnable onReset = () -> {
@@ -138,6 +141,8 @@ public final class EthipServer implements AutoCloseable {
             networkInterface = o.networkInterface;
             slot = o.slot;
             callbacks = o.callbacks;
+            writeHandler = o.writeHandler;
+            writeHandlerTimeout = o.writeHandlerTimeout;
             listener = o.listener;
             onReset = o.onReset;
             onTagWrite = o.onTagWrite;
@@ -342,6 +347,37 @@ public final class EthipServer implements AutoCloseable {
         }
 
         /**
+         * Sets the handler that decides each write of an explicit message before the server stores it and answers. The
+         * {@link WritePolicy} must still allow the write. By default there is no handler: the policy alone decides.
+         * The handler does not see the data that an I/O connection writes: limit those clients with
+         * {@link #allowPeers}.
+         *
+         * @param handler the handler
+         * @return this builder
+         * @throws NullPointerException if {@code handler} is {@code null}
+         */
+        public Builder writeHandler(WriteHandler handler) {
+            this.writeHandler = Objects.requireNonNull(handler, "handler");
+            return this;
+        }
+
+        /**
+         * Sets how long the server waits for the {@link WriteHandler} before it refuses the write. Keep it shorter
+         * than the request timeout of the clients, else they give up first.
+         *
+         * @param timeout from 100 milliseconds to 60 seconds; default 10 seconds
+         * @return this builder
+         * @throws IllegalArgumentException if {@code timeout} is out of range
+         */
+        public Builder writeHandlerTimeout(Duration timeout) {
+            if (timeout.compareTo(Duration.ofMillis(100)) < 0 || timeout.compareTo(Duration.ofSeconds(60)) > 0) {
+                throw new IllegalArgumentException("writeHandlerTimeout out of range: " + timeout);
+            }
+            this.writeHandlerTimeout = timeout;
+            return this;
+        }
+
+        /**
          * Sets the receiver of diagnostic events. Each event names the setting that changes the behaviour, when
          * there is one. Without a listener, the server only counts the events: see {@link EthipServer#statistics()}.
          *
@@ -538,6 +574,19 @@ public final class EthipServer implements AutoCloseable {
         }
     }
 
+    /** The settings of the builder, as the network layer reads them. */
+    private ServerContext.Config configuration() {
+        ServerContext.Device device = new ServerContext.Device(config.identity, programName(),
+                config.networkInterface, config.slot);
+        ServerContext.Actions actions = new ServerContext.Actions(config.onReset, config.onTagWrite,
+                config.onAssemblyWrite, Optional.ofNullable(config.writeHandler), config.writeHandlerTimeout);
+        ServerContext.IoConfig io = new ServerContext.IoConfig(config.ioPoints, config.multicast, config.ioListener,
+                config.ioLocalPort, config.ioPeerPort);
+        return new ServerContext.Config(device, config.policy, config.limits, config.assemblies,
+                Optional.ofNullable(config.tags), actions, io,
+                new ServerContext.Compatibility(config.ignoreExtraWriteData, config.keyCheck));
+    }
+
     private String programName() {
         if (config.programName != null) {
             return config.programName;
@@ -567,12 +616,7 @@ public final class EthipServer implements AutoCloseable {
             callbacks = ownCallbacks;
         }
         diagnostics = new Diagnostics(config.listener, callbacks);
-        ServerContext context = new ServerContext(new ServerContext.Config(config.identity, config.policy,
-                config.limits, config.assemblies, Optional.ofNullable(config.tags), programName(), config.ignoreExtraWriteData, config.networkInterface, config.slot, config.onReset,
-                config.onTagWrite, config.onAssemblyWrite, new ServerContext.IoConfig(config.ioPoints,
-                        config.multicast, config.ioListener, config.ioLocalPort, config.ioPeerPort), config.keyCheck),
-                diagnostics,
-                callbacks);
+        ServerContext context = new ServerContext(configuration(), diagnostics, callbacks);
         if (config.anomalyReports) {
             AnomalyReports anomalies = new AnomalyReports("server", callbacks, AnomalyReports.systemLogger(),
                     Map.of("ignoreDataAfterTagWrite", config.ignoreExtraWriteData, "keyCheck",

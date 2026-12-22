@@ -3,6 +3,24 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.1.3 - 2026-12-22
+
+- Security: new builder option `writeHandler`. Your application decides each explicit write before the server stores
+  it. No handler is set by default. The handler can only refuse what `WritePolicy` allows.
+- Security: the server refuses the write when the handler does not answer in time. The new option
+  `writeHandlerTimeout` sets this time, 10 seconds by default.
+- While a write waits, the server holds the next messages of that TCP connection. Above
+  `requestsInFlightPerSession` held messages, it closes the connection.
+- New guide "Decide each write".
+- New method `TagStore.programs()`: the programs that hold tags, with their instance ids.
+- Fix: a tag definition that the tag store refuses no longer takes its template ids.
+- Security: the diagnostic events for a refused write or packet interval now name the client address.
+- The library moved from Maven Central to the Maven repository `https://maven.monindo.com`. The Maven coordinates are
+  the same. Maven Central does not get this version.
+- The README links to the Javadoc and the SBOM on `https://maven.monindo.com`. It tells how to verify a signature.
+- The "Protocol anomaly" issue form has a new optional field for the report of `ethip probe`.
+- The README announces a commercial licence, available from February 2027.
+
 ## 0.1.2 - 2026-12-19
 
 - New builder option `EthipServer.Builder.anomalyReports(boolean)`, default false. With it, each request that the

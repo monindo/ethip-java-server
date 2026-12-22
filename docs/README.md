@@ -24,6 +24,7 @@ This library is the server (target) of a Java library for EtherNet/IP and CIP.
 | [how-to/serve-tags.md](how-to/serve-tags.md) | How-to guide | Serve tags and allow writes |
 | [how-to/serve-assemblies.md](how-to/serve-assemblies.md) | How-to guide | Serve blocks of bytes |
 | [how-to/serve-io.md](how-to/serve-io.md) | How-to guide | Accept cyclic I/O connections |
+| [how-to/decide-writes.md](how-to/decide-writes.md) | How-to guide | Accept or refuse each write |
 | [how-to/handle-resets.md](how-to/handle-resets.md) | How-to guide | Allow and act on a reset |
 | [how-to/restrict-access.md](how-to/restrict-access.md) | How-to guide | Interfaces, peers, rights and bounds |
 | [how-to/observe-the-server.md](how-to/observe-the-server.md) | How-to guide | Diagnostics and counters |

@@ -12,6 +12,7 @@ import com.monindo.protocol.ethip.codec.MultipleService;
 import com.monindo.protocol.ethip.codec.Octets;
 import com.monindo.protocol.ethip.codec.TagCodec;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
+import com.monindo.protocol.ethip.server.WriteRequest;
 import com.monindo.protocol.ethip.server.AssemblyObject;
 import com.monindo.protocol.ethip.server.NetworkInterface;
 import java.util.ArrayList;
@@ -34,7 +35,6 @@ public final class Dispatcher {
     private static final int TCP_IP = 0xF5;
     private static final int ETHERNET_LINK = 0xF6;
     private static final int PROGRAM_NAME = 0x64;
-    private static final int LINK_NOT_AVAILABLE = 0x0312;
 
     private final ServerContext context;
     private final Connections connections;
@@ -97,7 +97,9 @@ public final class Dispatcher {
         if ((service & MessageRouter.REPLY_BIT) != 0) {
             return drop(caller, "request with the reply bit set");
         }
-        context.diagnostics().count(DiagnosticEvent.Type.REQUEST);
+        if (!caller.gate().countedBefore()) {
+            context.diagnostics().count(DiagnosticEvent.Type.REQUEST);
+        }
         MessageRouter.Reply reply;
         try {
             if (2 + 2 * request.unsigned(1, 1) > request.length()) {
@@ -213,7 +215,7 @@ public final class Dispatcher {
         if (service != GET_ATTRIBUTES_ALL) {
             throw new Refusal(Refusal.SERVICE_NOT_SUPPORTED);
         }
-        String name = context.config().programName();
+        String name = context.config().device().programName();
         return ok(service, new Octets.Writer().u16(name.length()).latin1(name).toData());
     }
 
@@ -314,7 +316,7 @@ public final class Dispatcher {
         if (service == RESET) {
             return reset(data, caller);
         }
-        DeviceIdentity id = context.config().identity();
+        DeviceIdentity id = context.config().device().identity();
         Map<Integer, CipData> values = new LinkedHashMap<>();
         values.put(1, u16(id.vendorId()));
         values.put(2, u16(id.deviceType()));
@@ -335,8 +337,26 @@ public final class Dispatcher {
         if (data.length() > 1 || data.length() == 1 && data.unsigned(0, 1) != 0) {
             throw new Refusal(Refusal.INVALID_PARAMETER_VALUE);
         }
-        context.callApplication(context.config().onReset());
+        context.callApplication(context.config().actions().onReset());
         return ok(RESET, CipData.empty());
+    }
+
+    /** The reply to one service of a Multiple Service Packet. */
+    private CipData embedded(CipData request, Caller caller) {
+        MessageRouter.Request parsed = MessageRouter.parseRequest(request);
+        MessageRouter.Reply reply;
+        try {
+            if (parsed.service() == MultipleService.SERVICE || (parsed.service() & MessageRouter.REPLY_BIT) != 0) {
+                throw new Refusal(Refusal.SERVICE_NOT_SUPPORTED);
+            }
+            reply = route(parsed.service(), path(parsed.path(), caller), parsed.data(), caller, 2);
+        } catch (Refusal e) {
+            reply = new MessageRouter.Reply(parsed.service(), e.status(), e.data());
+        } catch (MalformedMessageException e) {
+            malformed(caller, "request data too short");
+            reply = new MessageRouter.Reply(parsed.service(), CipStatus.of(Refusal.NOT_ENOUGH_DATA), CipData.empty());
+        }
+        return MessageRouter.reply(reply);
     }
 
     private MessageRouter.Reply router(int service, long instance, CipData data, Caller caller, int depth) {
@@ -350,29 +370,18 @@ public final class Dispatcher {
         List<CipData> replies = new ArrayList<>(requests.size());
         int room = caller.replyRoom() - 6 - 2 * requests.size();
         boolean failed = false;
-        for (CipData request : requests) {
-            MessageRouter.Request parsed = MessageRouter.parseRequest(request);
-            MessageRouter.Reply reply;
-            try {
-                if (parsed.service() == MultipleService.SERVICE || (parsed.service() & MessageRouter.REPLY_BIT) != 0) {
-                    throw new Refusal(Refusal.SERVICE_NOT_SUPPORTED);
-                }
-                reply = route(parsed.service(), path(parsed.path(), caller), parsed.data(), caller.withRoom(room),
-                        2);
-            } catch (Refusal e) {
-                reply = new MessageRouter.Reply(parsed.service(), e.status(), e.data());
-            } catch (MalformedMessageException e) {
-                malformed(caller, "request data too short");
-                reply = new MessageRouter.Reply(parsed.service(), CipStatus.of(Refusal.NOT_ENOUGH_DATA),
-                        CipData.empty());
+        List<CipData> done = caller.gate().done();
+        for (int i = 0; i < requests.size(); i++) {
+            if (i == done.size()) {
+                done.add(embedded(requests.get(i), caller.withRoom(room)));
             }
-            CipData octets = MessageRouter.reply(reply);
+            CipData octets = done.get(i);
             room -= octets.length();
             if (room < 0) {
                 // The services already ran; only the answer is too large.
                 throw new Refusal(Refusal.REPLY_TOO_LARGE);
             }
-            failed |= !reply.status().isSuccess();
+            failed |= octets.unsigned(2, 1) != 0;
             replies.add(octets);
         }
         return new MessageRouter.Reply(service,
@@ -397,8 +406,9 @@ public final class Dispatcher {
             if (value.length() != a.size()) {
                 throw new Refusal(value.length() < a.size() ? Refusal.NOT_ENOUGH_DATA : Refusal.TOO_MUCH_DATA);
             }
+            caller.gate().check(() -> new WriteRequest.Assembly(caller.peer(), a.instance(), value));
             a.data(value);
-            context.callApplication(() -> context.config().onAssemblyWrite().accept(a.instance()));
+            context.callApplication(() -> context.config().actions().onAssemblyWrite().accept(a.instance()));
         };
         return instanceServices(service, attribute, data, values, Map.of(3, setter));
     }
@@ -414,7 +424,7 @@ public final class Dispatcher {
     }
 
     private Map<Integer, CipData> ethernetLink() {
-        NetworkInterface n = context.config().networkInterface();
+        NetworkInterface n = context.config().device().networkInterface();
         Map<Integer, CipData> values = new LinkedHashMap<>();
         values.put(1, u32(n.speedMbps()));
         values.put(2, u32(n.flags()));
@@ -469,8 +479,8 @@ public final class Dispatcher {
         ConnectionManager.Routed r = ConnectionManager.decodeUnconnectedSend(data);
         byte[] route = r.routePath().bytes();
         if (route.length != 0 && !(route.length == 2 && route[0] == 1
-                && (route[1] & 0xFF) == context.config().slot())) {
-            throw new Refusal(Refusal.CONNECTION_FAILURE, LINK_NOT_AVAILABLE);
+                && (route[1] & 0xFF) == context.config().device().slot())) {
+            throw Refusal.connectionFailure(ConnectionManager.LINK_NOT_AVAILABLE);
         }
         MessageRouter.Request inner = MessageRouter.parseRequest(r.request());
         if ((inner.service() & MessageRouter.REPLY_BIT) != 0) {

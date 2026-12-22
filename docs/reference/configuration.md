@@ -23,6 +23,8 @@ Reference. See also [how to troubleshoot](../how-to/troubleshoot.md).
 | `programName(name)` | the product name of the identity, cut to 40 characters | the program name that Logix clients read; only with tags |
 | `networkInterface(values)` | see `NetworkInterface` | Ethernet Link attributes |
 | `slot(number)` | 0 | the slot that a routed request must name |
+| `writeHandler` | none | Decides each explicit write before the reply |
+| `writeHandlerTimeout` | 10 s | With no decision in this time, the write is refused (100 ms to 60 s) |
 | `callbackExecutor(executor)` | an executor that the server owns | runs `onReset`, `onTagWrite`, `onAssemblyWrite` |
 | `diagnostics(listener)` | none | receives diagnostic events |
 | `anomalyReports(enabled)` | false | logs a report line when a client does not follow the protocol, see [report a protocol anomaly](../how-to/report-a-protocol-anomaly.md) |

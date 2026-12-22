@@ -5,7 +5,6 @@ import com.monindo.protocol.ethip.CipPath;
 import com.monindo.protocol.ethip.MalformedMessageException;
 import com.monindo.protocol.ethip.codec.ConnectionManager;
 import com.monindo.protocol.ethip.codec.Cpf;
-import com.monindo.protocol.ethip.codec.EPath;
 import com.monindo.protocol.ethip.codec.IoDatagram;
 import com.monindo.protocol.ethip.codec.Octets;
 import com.monindo.protocol.ethip.codec.SockaddrInfo;
@@ -47,19 +46,6 @@ final class IoConnections {
     private static final Duration LONGEST_RPI = Duration.ofSeconds(10);
     private static final Duration FIRST_DATAGRAM = Duration.ofSeconds(1);
 
-    private static final int CONNECTION_IN_USE = 0x0100;
-    private static final int TRANSPORT_NOT_SUPPORTED = 0x0103;
-    private static final int OWNERSHIP_CONFLICT = 0x0106;
-    private static final int NOT_FOUND = 0x0107;
-    private static final int INVALID_PARAMETER = 0x0108;
-    private static final int RPI_NOT_SUPPORTED = 0x0111;
-    private static final int RPI_NOT_ACCEPTABLE = 0x0112;
-    private static final int OUT_OF_CONNECTIONS = 0x0113;
-    private static final int INVALID_PATH = 0x0117;
-    private static final int NO_OWNER = 0x0119;
-    private static final int INVALID_OT_SIZE = 0x0127;
-    private static final int INVALID_TO_SIZE = 0x0128;
-    private static final int INVALID_CONFIGURATION = 0x0129;
 
     /** What one producer sends, to one originator or to one group. */
     private static final class Production {
@@ -151,52 +137,48 @@ final class IoConnections {
         return byId.values().stream().filter(c -> c.triad.equals(triad)).findFirst().orElse(null);
     }
 
-    private static Refusal failure(int extended) {
-        return new Refusal(Refusal.CONNECTION_FAILURE, extended);
-    }
-
     // ---- Forward_Open
 
     ConnectionManager.Opened open(Caller caller, ConnectionManager.ForwardOpen request,
             Predicate<ConnectionManager.Triad> otherHolds) {
         int trigger = request.transportTrigger() >>> 4 & 7;
         if (trigger > 1) {
-            throw failure(TRANSPORT_NOT_SUPPORTED);
+            throw Refusal.connectionFailure(ConnectionManager.TRANSPORT_NOT_SUPPORTED);
         }
         Path path = path(caller, request.connectionPath());
         ServerContext.IoPoint point = point(path);
         if (request.otType() != ConnectionManager.POINT_TO_POINT || request.redundantOwner()) {
-            throw failure(INVALID_PARAMETER);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PARAMETER);
         }
         boolean multicast = multicast(caller, request, point);
         boolean owner = point.type() == IoListener.Type.EXCLUSIVE_OWNER;
         int data = owner ? point.output().size() : 0;
         int body = request.otSize() - SEQUENCE_OCTETS;
         if (body != data && body != data + IoDatagram.RUN_IDLE_OCTETS) {
-            throw failure(INVALID_OT_SIZE);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_OT_SIZE);
         }
         if (request.toSize() != SEQUENCE_OCTETS + point.input().size()) {
-            throw failure(INVALID_TO_SIZE);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_TO_SIZE);
         }
-        checkIntervals(request);
+        checkIntervals(caller, request);
         if (has(request.triad()) || otherHolds.test(request.triad())) {
-            throw failure(CONNECTION_IN_USE);
+            throw Refusal.connectionFailure(ConnectionManager.CONNECTION_IN_USE);
         }
         if (owner && byId.values().stream().anyMatch(c -> c.point.type() == IoListener.Type.EXCLUSIVE_OWNER
                 && c.point.outputPoint() == point.outputPoint())) {
-            throw failure(OWNERSHIP_CONFLICT);
+            throw Refusal.connectionFailure(ConnectionManager.OWNERSHIP_CONFLICT);
         }
         Production shared = multicast ? groups.get(point.input().instance()) : null;
         if (point.type() == IoListener.Type.LISTEN_ONLY && shared == null) {
-            throw failure(NO_OWNER);
+            throw Refusal.connectionFailure(ConnectionManager.NO_OWNER);
         }
         if (shared != null && shared.rpiMicros != request.toRpiMicros()) {
-            throw failure(RPI_NOT_ACCEPTABLE);
+            throw Refusal.connectionFailure(ConnectionManager.RPI_NOT_ACCEPTABLE);
         }
         if (byId.size() >= context.config().limits().ioConnections()) {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_OVERLOAD, caller.address(),
                     "I/O connection table full; see ServerLimits ioConnections");
-            throw failure(OUT_OF_CONNECTIONS);
+            throw Refusal.connectionFailure(ConnectionManager.OUT_OF_CONNECTIONS);
         }
         checkPolicy(caller, point, path.configData());
 
@@ -236,20 +218,7 @@ final class IoConnections {
      * and optional configuration data.
      */
     private Path path(Caller caller, CipData octets) {
-        List<CipPath.Segment> segments;
-        try {
-            segments = new ArrayList<>(EPath.decode(octets.bytes()).segments());
-        } catch (MalformedMessageException e) {
-            throw ElectronicKeys.unreadable(context, caller, octets, INVALID_PATH);
-        }
-        if (!segments.isEmpty() && segments.get(0) instanceof CipPath.Port port) {
-            if (port.port() != 1 || port.link().length() != 1
-                    || port.link().unsigned(0, 1) != context.config().slot()) {
-                throw failure(INVALID_PATH);
-            }
-            segments.remove(0);
-        }
-        ElectronicKeys.take(context, caller, segments);
+        List<CipPath.Segment> segments = ConnectionPaths.application(context, caller, octets);
         CipData data = CipData.empty();
         if (segments.size() == 5 && segments.get(4) instanceof CipPath.Data d) {
             data = d.data();
@@ -257,7 +226,7 @@ final class IoConnections {
         }
         if (segments.size() != 4
                 || value(segments.get(0), CipPath.LogicalType.CLASS) != ASSEMBLY_CLASS) {
-            throw failure(INVALID_PATH);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PATH);
         }
         return new Path(value(segments.get(1), CipPath.LogicalType.INSTANCE),
                 value(segments.get(2), CipPath.LogicalType.CONNECTION_POINT),
@@ -268,14 +237,14 @@ final class IoConnections {
         if (segment instanceof CipPath.Logical l && l.type() == type) {
             return l.value();
         }
-        throw failure(INVALID_PATH);
+        throw Refusal.connectionFailure(ConnectionManager.INVALID_PATH);
     }
 
     private ServerContext.IoPoint point(Path path) {
         return context.config().io().points().stream()
                 .filter(p -> p.outputPoint() == path.output() && p.input().instance() == path.input()
                         && (path.config() == 0 || p.config() != null && p.config().instance() == path.config()))
-                .findFirst().orElseThrow(() -> failure(INVALID_PATH));
+                .findFirst().orElseThrow(() -> Refusal.connectionFailure(ConnectionManager.INVALID_PATH));
     }
 
     private boolean multicast(Caller caller, ConnectionManager.ForwardOpen request, ServerContext.IoPoint point) {
@@ -283,28 +252,28 @@ final class IoConnections {
             return false;
         }
         if (request.toType() != ConnectionManager.MULTICAST || !caller.canAdd()) {
-            throw failure(INVALID_PARAMETER);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PARAMETER);
         }
         if (context.config().io().multicast() == null) {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, caller.address(),
                     "multicast refused; EthipServer.Builder.multicast(group) allows it");
-            throw failure(INVALID_PARAMETER);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PARAMETER);
         }
         return true;
     }
 
-    private void checkIntervals(ConnectionManager.ForwardOpen request) {
+    private void checkIntervals(Caller caller, ConnectionManager.ForwardOpen request) {
         long shortest = context.config().limits().minimumRpi().toNanos() / 1_000;
         long longest = LONGEST_RPI.toNanos() / 1_000;
         for (long rpi : new long[] {request.otRpiMicros(), request.toRpiMicros()}) {
             if (rpi < shortest || rpi > longest) {
-                context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, "",
+                context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, caller.address(),
                         "packet interval refused; see ServerLimits minimumRpi");
-                throw failure(RPI_NOT_SUPPORTED);
+                throw Refusal.connectionFailure(ConnectionManager.RPI_NOT_SUPPORTED);
             }
         }
         if (request.timeoutMultiplier() > 7) {
-            throw failure(RPI_NOT_SUPPORTED);
+            throw Refusal.connectionFailure(ConnectionManager.RPI_NOT_SUPPORTED);
         }
     }
 
@@ -315,7 +284,7 @@ final class IoConnections {
         }
         if (configData.length() != 0) {
             if (point.config() == null || configData.length() != point.config().size()) {
-                throw failure(INVALID_CONFIGURATION);
+                throw Refusal.connectionFailure(ConnectionManager.INVALID_CONFIGURATION);
             }
             allow(caller, point.config());
         }
@@ -334,7 +303,7 @@ final class IoConnections {
         if (data.length() != 0) {
             AssemblyObject config = point.config();
             config.data(data);
-            context.callApplication(() -> context.config().onAssemblyWrite().accept(config.instance()));
+            context.callApplication(() -> context.config().actions().onAssemblyWrite().accept(config.instance()));
         }
     }
 
@@ -352,7 +321,7 @@ final class IoConnections {
             on = null;
         }
         if (on == null) {
-            throw failure(INVALID_PARAMETER);
+            throw Refusal.connectionFailure(ConnectionManager.INVALID_PARAMETER);
         }
         Production p = new Production(newId(), point.input(),
                 new InetSocketAddress(group(point.input().instance()), IO_PORT), on, request.toRpiMicros());
@@ -470,7 +439,7 @@ final class IoConnections {
     void close(Caller caller, ConnectionManager.Triad triad) {
         Io c = find(triad);
         if (c == null || !c.peer.equals(caller.remote())) {
-            throw failure(NOT_FOUND);
+            throw Refusal.connectionFailure(ConnectionManager.CONNECTION_NOT_FOUND);
         }
         remove(c, "closed");
     }

@@ -1,5 +1,10 @@
 package com.monindo.protocol.ethip.server.docs.examples;
 
+import java.util.concurrent.Executor;
+import java.util.concurrent.CompletableFuture;
+import java.net.UnknownHostException;
+import com.monindo.protocol.ethip.server.WriteRequest;
+import com.monindo.protocol.ethip.server.WriteHandler;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.monindo.protocol.ethip.CipData;
@@ -161,5 +166,20 @@ class HowToExample {
                     }
                 });
         start(builder);
+    }
+
+    static void decideWrites() throws UnknownHostException {
+        InetAddress hmi = InetAddress.getByName("192.0.2.10");
+        EthipServer.builder()
+                .writeHandler(write -> CompletableFuture.completedFuture(write.peer().getAddress().equals(hmi)));
+    }
+
+    static WriteHandler toEquipment(Equipment equipment, Executor workers) {
+        WriteHandler toEquipment = write -> CompletableFuture.supplyAsync(() -> equipment.accept(write), workers);
+        return toEquipment;
+    }
+
+    interface Equipment {
+        boolean accept(WriteRequest write);
     }
 }

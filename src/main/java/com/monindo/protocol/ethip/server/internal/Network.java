@@ -7,6 +7,8 @@ import com.monindo.protocol.ethip.codec.Encapsulation;
 import com.monindo.protocol.ethip.codec.IdentityItem;
 import com.monindo.protocol.ethip.codec.Octets;
 import com.monindo.protocol.ethip.diagnostics.DiagnosticEvent;
+import com.monindo.protocol.ethip.server.WriteHandler;
+import com.monindo.protocol.ethip.server.WriteRequest;
 import com.monindo.protocol.ethip.server.IpNetwork;
 import com.monindo.protocol.ethip.support.MessageRedaction;
 import com.monindo.protocol.ethip.support.RateLimiter;
@@ -24,10 +26,15 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
 
 /** The sockets and the encapsulation layer of one server. Loop thread only, except {@link #open}. */
 public final class Network {
@@ -223,8 +230,9 @@ public final class Network {
         CipData data;
         switch (m.command()) {
             case Encapsulation.LIST_IDENTITY -> data = items(new Cpf.Item(Cpf.LIST_IDENTITY,
-                    IdentityItem.encode(local, context.config().identity())));
-            case Encapsulation.LIST_SERVICES -> data = items(new Cpf.Item(Cpf.LIST_SERVICES, IdentityItem.services(!context.config().io().points().isEmpty())));
+                    IdentityItem.encode(local, context.config().device().identity())));
+            case Encapsulation.LIST_SERVICES -> data = items(new Cpf.Item(Cpf.LIST_SERVICES,
+                    IdentityItem.services(!context.config().io().points().isEmpty())));
             case Encapsulation.LIST_INTERFACES -> data = items();
             default -> {
                 return null;
@@ -310,6 +318,9 @@ public final class Network {
         private final InetSocketAddress local;
         private FramedTcp tcp;
         private long handle;
+        private boolean waiting;
+        private boolean closed;
+        private final Deque<Encapsulation> held = new ArrayDeque<>();
 
         private Peer(InetSocketAddress remote, InetSocketAddress local) {
             this.remote = remote;
@@ -320,6 +331,15 @@ public final class Network {
 
         @Override
         public void message(Encapsulation m) {
+            if (waiting) {
+                // A write waits for its handler: keep the order of the requests of this connection.
+                if (held.size() >= context.config().limits().requestsInFlightPerSession()) {
+                    tcp.close("too many requests while a write waits; see ServerLimits requestsInFlightPerSession");
+                } else {
+                    held.add(m);
+                }
+                return;
+            }
             context.receive(remote, m::encode, MessageRedaction.Layer.ENCAPSULATION, "tcp", () -> handle(m));
         }
 
@@ -406,14 +426,12 @@ public final class Network {
         private void unconnected(Encapsulation m) {
             CipData request = Cpf.unconnectedData(Cpf.parseMessage(m.data()));
             List<Cpf.Item> extra = new ArrayList<>(1);
-            CipData reply = dispatcher.handle(request, new Caller(this, address, UNCONNECTED_ROOM,
-                    local.getAddress(), extra));
-            if (reply != null) {
+            dispatch(request, caller(UNCONNECTED_ROOM, extra), reply -> {
                 List<Cpf.Item> items = new ArrayList<>(List.of(new Cpf.Item(Cpf.NULL_ADDRESS, CipData.empty()),
                         new Cpf.Item(Cpf.UNCONNECTED_DATA, reply)));
                 items.addAll(extra);
                 tcp.send(m.reply(handle, Encapsulation.SUCCESS, Cpf.message(0, items)));
-            }
+            });
         }
 
         private void connected(Encapsulation m) {
@@ -423,31 +441,118 @@ public final class Network {
                 context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_UNMATCHED, name, "unknown connection");
                 return;
             }
-            CipData reply = connection.duplicate(c.sequence());
-            if (reply == null) {
-                int room = Math.min(connection.replyRoom(),
-                        context.config().limits().encapsulationDataOctets() - RR_HEADER);
-                reply = dispatcher.handle(c.messageRouter(),
-                        new Caller(this, address, room, local.getAddress(), null));
-                if (reply == null) {
-                    return;
-                }
-                connection.answered(c.sequence(), reply);
+            Consumer<CipData> send = reply -> tcp.send(m.reply(handle, Encapsulation.SUCCESS,
+                    Cpf.connected(connection.toId(), c.sequence(), reply)));
+            CipData before = connection.duplicate(c.sequence());
+            if (before != null) {
+                send.accept(before);
+                return;
             }
-            tcp.send(m.reply(handle, Encapsulation.SUCCESS, Cpf.connected(connection.toId(), c.sequence(), reply)));
+            int room = Math.min(connection.replyRoom(),
+                    context.config().limits().encapsulationDataOctets() - RR_HEADER);
+            dispatch(c.messageRouter(), caller(room, null), reply -> {
+                connection.answered(c.sequence(), reply);
+                send.accept(reply);
+            });
+        }
+
+        private Caller caller(int room, List<Cpf.Item> items) {
+            return new Caller(this, remote, room, local.getAddress(), items,
+                    new WriteGate(context.config().actions().writeHandler().isPresent()));
+        }
+
+        /** Runs a request and sends its reply, now or after the write handler answered. */
+        private void dispatch(CipData request, Caller caller, Consumer<CipData> send) {
+            CipData reply;
+            try {
+                reply = dispatcher.handle(request, caller);
+            } catch (WriteGate.Undecided e) {
+                waiting = true;
+                decide(e.request(), accepted -> {
+                    if (closed) {
+                        return;
+                    }
+                    waiting = false;
+                    caller.gate().answer(accepted);
+                    try {
+                        dispatch(request, caller, send);
+                    } catch (MalformedMessageException x) {
+                        context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_MALFORMED, name, x.getMessage());
+                    }
+                    while (!waiting && !closed && !held.isEmpty()) {
+                        handle(held.remove());
+                    }
+                });
+                return;
+            }
+            if (reply != null) {
+                send.accept(reply);
+            }
+        }
+
+        /** Asks the write handler on the callback executor; the answer comes back once, on the loop. */
+        private void decide(WriteRequest write, Consumer<Boolean> then) {
+            WriteHandler handler = context.config().actions().writeHandler().orElseThrow();
+            CompletableFuture<Boolean> answer = new CompletableFuture<>();
+            EventLoop.Timer timer = loop.schedule(context.config().actions().writeHandlerTimeout(), () -> {
+                if (answer.complete(false)) {
+                    refused("no answer of the write handler in time; see EthipServer.Builder.writeHandlerTimeout");
+                    then.accept(false);
+                }
+            });
+            boolean queued = context.callAlways(() -> {
+                CompletionStage<Boolean> stage;
+                try {
+                    stage = handler.accept(write);
+                } catch (RuntimeException e) {
+                    stage = CompletableFuture.failedFuture(e);
+                }
+                if (stage == null) {
+                    stage = CompletableFuture.completedFuture(false);
+                }
+                stage.whenComplete((ok, error) -> loop.execute(() -> {
+                    if (answer.complete(error == null && Boolean.TRUE.equals(ok))) {
+                        timer.cancel();
+                        if (error != null) {
+                            context.diagnostics().emit(DiagnosticEvent.Type.HANDLER_ERROR, name,
+                                    "write handler failed: " + error);
+                        }
+                        boolean accepted = answer.join();
+                        if (!accepted) {
+                            refused("write refused by the write handler");
+                        }
+                        then.accept(accepted);
+                    }
+                }));
+            });
+            if (!queued) {
+                loop.execute(() -> {
+                    if (answer.complete(false)) {
+                        timer.cancel();
+                        refused("write refused: the callback executor takes no task");
+                        then.accept(false);
+                    }
+                });
+            }
+        }
+
+        private void refused(String why) {
+            context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_REFUSED, name, why);
         }
 
         /** Adds the setting that avoids a close by a bound. The texts are those of the framed transport. */
         private static String hint(String reason) {
             return switch (reason) {
-                case "message longer than the limit" -> reason + "; see ServerLimits encapsulationDataOctets";
-                case "message not completed in time" -> reason + "; see ServerLimits partialMessageTimeout";
+                case FramedTcp.TOO_LONG -> reason + "; see ServerLimits encapsulationDataOctets";
+                case FramedTcp.NOT_COMPLETED -> reason + "; see ServerLimits partialMessageTimeout";
                 default -> reason;
             };
         }
 
         @Override
         public void closed(String reason) {
+            closed = true;
+            held.clear();
             peers.remove(this);
             dispatcher.endSession(this);
             if (handle != 0) {
