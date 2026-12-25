@@ -53,9 +53,10 @@ import java.util.function.Consumer;
  *
  * <h2>Threads</h2>
  * The server is safe for use by many threads. It answers clients on its own network thread, and calls the listeners
- * on the callback executor. At most 256 calls wait for the executor: the server drops the next ones and counts them
- * as {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#SECURITY_OVERLOAD SECURITY_OVERLOAD}
- * events. A listener that throws an exception gives a
+ * on the callback executor. At most 256 calls wait for the executor: the server drops the next ones, except those
+ * of the {@link IoListener}, which come later. It counts both as
+ * {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#SECURITY_OVERLOAD SECURITY_OVERLOAD} events.
+ * A listener that throws an exception gives a
  * {@link com.monindo.protocol.ethip.diagnostics.DiagnosticEvent.Type#HANDLER_ERROR HANDLER_ERROR} event and does
  * not stop the server.
  *
@@ -69,7 +70,8 @@ public final class EthipServer implements AutoCloseable {
     private final Builder config;
     private EventLoop loop;
     private ExecutorService ownCallbacks;
-    private Diagnostics diagnostics;
+    // Volatile, not read under the lock: close() holds the lock while it waits for the I/O thread.
+    private volatile Diagnostics diagnostics;
     private Network network;
     private boolean closed;
 
@@ -335,7 +337,7 @@ public final class EthipServer implements AutoCloseable {
         /**
          * Sets the executor for the listeners. The server does not shut it down. By default, the server uses one
          * thread of its own, so the listeners run one at a time and in order. With an executor of many threads,
-         * the calls can overlap.
+         * the calls can overlap, except the calls of the {@link IoListener} for one connection.
          *
          * @param executor the executor
          * @return this builder
@@ -673,8 +675,9 @@ public final class EthipServer implements AutoCloseable {
      *
      * @return a snapshot; all counts are 0 before {@link #start()}
      */
-    public synchronized Statistics statistics() {
-        return diagnostics == null ? new Statistics(Map.of()) : diagnostics.statistics();
+    public Statistics statistics() {
+        Diagnostics d = diagnostics;
+        return d == null ? new Statistics(Map.of()) : d.statistics();
     }
 
     /**

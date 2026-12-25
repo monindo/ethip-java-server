@@ -205,13 +205,20 @@ public final class ServerContext {
         return execute(listener);
     }
 
+    /** Runs code of the application here. Its exceptions are reported and go no further. */
+    void guard(Runnable listener) {
+        try {
+            listener.run();
+        } catch (RuntimeException e) {
+            diagnostics.emit(DiagnosticEvent.Type.HANDLER_ERROR, "", "listener failed: " + e);
+        }
+    }
+
     private boolean execute(Runnable listener) {
         try {
             callbacks.execute(() -> {
                 try {
-                    listener.run();
-                } catch (RuntimeException e) {
-                    diagnostics.emit(DiagnosticEvent.Type.HANDLER_ERROR, "", "listener failed: " + e);
+                    guard(listener);
                 } finally {
                     pending.decrementAndGet();
                 }

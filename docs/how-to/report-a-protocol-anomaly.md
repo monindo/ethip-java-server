@@ -1,9 +1,9 @@
-# How to report a protocol anomaly
+# Report a protocol anomaly
 
 How-to guide. A protocol anomaly is a message from a client that the server cannot decode: a broken encapsulation
 header, items that do not decode, a request path or service data that stops early, or a class 1 datagram of the wrong
 size. Either the client or the server is at fault. Use this guide to log these anomalies and to send one to the
-maintainers, so that they can find the cause and correct the server when it is at fault.
+maintainers. They find the cause, and they correct the server when it is at fault.
 
 ## Turn on the reports
 

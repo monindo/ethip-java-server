@@ -10,6 +10,11 @@ import com.monindo.protocol.ethip.CipData;
  * <p>The calls run on the callback executor, never on the I/O thread. A slow listener gets the latest run state and
  * output data, not every change: do not use the calls to count datagrams. An exception that the listener throws
  * does not stop the connection.
+ *
+ * <p>The calls for one connection come one at a time and in order, also on an executor with many threads.
+ * {@link #ended(Connection, String)} is the last one. The calls for two connections can overlap on such an executor.
+ * When too many calls wait for the executor, a call about a connection comes later, with the state at that time. A
+ * connection that ends before its {@link #opened(Connection)} call could wait gives no call.
  */
 public interface IoListener {
 

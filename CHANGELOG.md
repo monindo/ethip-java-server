@@ -3,6 +3,25 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.2.0 - 2026-12-25
+
+- Security: a client that resets its TCP connection at once no longer stops the server. Before, this could close every
+  socket of the server. All earlier versions have this fault.
+- Security: the rate limit of UDP discovery now applies before the server makes the reply. A flood of requests uses
+  fewer resources.
+- New: the server opens an I/O connection whose path has no configuration instance. It reads this as instance 0. The
+  write policy applies as before.
+- Fix: the calls of an `IoListener` for one connection come one at a time and in order. `ended` is the last call.
+- Fix: when too many calls wait, a call of the `IoListener` comes later, with the state at that time. Before, it was
+  lost. A connection that ends before its `opened` call could wait gives no call.
+- Fix: in a Multiple Service Packet, a malformed service gets its own error. The other services get their answers.
+- Fix: in a Multiple Service Packet, a large read leaves room for a reply to each service after it. This reply can be
+  the error "reply too large": the client can then read that value alone.
+- Fix: `close()` no longer waits for a callback that calls `statistics()`.
+- Changed behaviour: a finite number that is too large for a REAL, such as `1e39`, is refused with
+  `IllegalArgumentException`. Before, the client received infinity.
+- No type or method was added or removed.
+
 ## 0.1.3 - 2026-12-22
 
 - Security: new builder option `writeHandler`. Your application decides each explicit write before the server stores
@@ -19,7 +38,6 @@ GitHub, with how to get the files and how to verify them.
   the same. Maven Central does not get this version.
 - The README links to the Javadoc and the SBOM on `https://maven.monindo.com`. It tells how to verify a signature.
 - The "Protocol anomaly" issue form has a new optional field for the report of `ethip probe`.
-- The README announces a commercial licence, available from February 2027.
 
 ## 0.1.2 - 2026-12-19
 

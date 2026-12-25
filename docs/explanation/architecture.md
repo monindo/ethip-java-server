@@ -37,6 +37,7 @@ The classes of `server.internal`:
   executor with `callbackExecutor`.
 
 At most 256 application calls wait. Beyond that, a call is dropped and counted as `SECURITY_OVERLOAD`.
+The calls about an I/O connection are not lost: they come later, with the state of the connection at that time.
 
 `TagStore` and `AssemblyObject` are synchronized: your application can change them from any thread.
 

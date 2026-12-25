@@ -44,6 +44,9 @@ public final class Network {
     private static final int MAX_DELAY_MILLIS = 2_000;
     private static final Duration SWEEP = Duration.ofMillis(100);
     private static final int MAX_PENDING_SEND = 1 << 18;
+    /** Accepts that may fail one after the other before the listener rests, for example without file descriptors. */
+    private static final int ACCEPT_FAILURES = 8;
+    private static final Duration ACCEPT_REST = Duration.ofMillis(100);
 
     private final EventLoop loop;
     private final ServerContext context;
@@ -53,6 +56,8 @@ public final class Network {
     private final Set<Peer> peers = new LinkedHashSet<>();
     private final RateLimiter udpRate;
     private ServerSocketChannel listener;
+    private SelectionKey accepting;
+    private int acceptFailures;
     private UdpSocket udp;
     private UdpSocket io;
     private InetSocketAddress tcpAddress;
@@ -118,9 +123,9 @@ public final class Network {
                 adapter[0] = new IoConnections(context, loop, n.io);
                 n.dispatcher.io(adapter[0]);
             }
-            loop.register(channel, SelectionKey.OP_ACCEPT, new EventLoop.Handler() {
+            n.accepting = loop.register(channel, SelectionKey.OP_ACCEPT, new EventLoop.Handler() {
                 @Override
-                public void ready(SelectionKey key) throws IOException {
+                public void ready(SelectionKey key) {
                     n.accept();
                 }
 
@@ -163,11 +168,59 @@ public final class Network {
         return allowed.isEmpty() || allowed.stream().anyMatch(n -> n.contains(peer));
     }
 
-    private void accept() throws IOException {
-        SocketChannel channel = listener.accept();
+    /** Takes one connection. A failure concerns that connection only: the listener serves every other peer. */
+    private void accept() {
+        SocketChannel channel;
+        try {
+            channel = listener.accept();
+            acceptFailures = 0;
+        } catch (IOException e) {
+            context.diagnostics().count(DiagnosticEvent.Type.NETWORK_ERROR);
+            if (++acceptFailures >= ACCEPT_FAILURES) {
+                rest(e);
+            }
+            return;
+        }
         if (channel == null) {
             return;
         }
+        boolean ok = false;
+        try {
+            admit(channel);
+            ok = true;
+        } catch (IOException e) {
+            // Usually a peer that already closed its side.
+            context.diagnostics().count(DiagnosticEvent.Type.NETWORK_ERROR);
+        } catch (RuntimeException e) {
+            context.diagnostics().emit(DiagnosticEvent.Type.HANDLER_ERROR, "", "accept failed: " + e);
+        } finally {
+            if (!ok) {
+                discard(channel);
+            }
+        }
+    }
+
+    /** The connection stays ready while accept fails: wait, so that the loop does not spin. */
+    private void rest(IOException cause) {
+        acceptFailures = 0;
+        context.diagnostics().emit(DiagnosticEvent.Type.NETWORK_ERROR, "", "accept failed: " + cause.getMessage());
+        accepting.interestOps(0);
+        loop.schedule(ACCEPT_REST, () -> {
+            if (accepting.isValid()) {
+                accepting.interestOps(SelectionKey.OP_ACCEPT);
+            }
+        });
+    }
+
+    private void discard(SocketChannel channel) {
+        try {
+            channel.close();
+        } catch (IOException e) {
+            context.diagnostics().count(DiagnosticEvent.Type.NETWORK_ERROR);
+        }
+    }
+
+    private void admit(SocketChannel channel) throws IOException {
         InetSocketAddress remote = (InetSocketAddress) channel.getRemoteAddress();
         InetAddress from = remote.getAddress();
         int limit = context.config().limits().sessions();
@@ -190,6 +243,8 @@ public final class Network {
     }
 
     private void sweep() {
+        // First, so that a failure below does not end the sweeps.
+        loop.schedule(SWEEP, this::sweep);
         long now = System.nanoTime();
         long idle = context.config().limits().idleTimeout().toNanos();
         dispatcher.expireConnections(now);
@@ -199,7 +254,6 @@ public final class Network {
                 p.tcp.close("idle");
             }
         }
-        loop.schedule(SWEEP, this::sweep);
     }
 
     /** Ends the I/O connections, closes the sockets and the TCP connections of the clients. */
@@ -223,6 +277,11 @@ public final class Network {
 
     private static CipData items(Cpf.Item... items) {
         return Cpf.encode(List.of(items));
+    }
+
+    private static boolean sessionless(int command) {
+        return command == Encapsulation.LIST_IDENTITY || command == Encapsulation.LIST_SERVICES
+                || command == Encapsulation.LIST_INTERFACES;
     }
 
     /** The reply to the three commands that need no session, or {@code null} for another command. */
@@ -263,20 +322,17 @@ public final class Network {
             context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_MALFORMED, from.toString(), "datagram");
             return;
         }
-        if (m.status() != 0) {
+        if (m.status() != 0 || !sessionless(m.command())) {
             return;
         }
         try {
-            Encapsulation reply = anonymous(m, reachableAt(from));
-            if (reply == null) {
-                return;
-            }
+            // Before the reply is made: finding the local address opens a socket.
             if (!udpRate.acquire(from.getAddress(), System.nanoTime())) {
                 context.diagnostics().emit(DiagnosticEvent.Type.SECURITY_RATE_LIMITED, from.toString(),
                         "UDP reply dropped; see ServerLimits udpIdentityRepliesPerSecond, udpIdentityRepliesPerPeer");
                 return;
             }
-            byte[] out = reply.encode();
+            byte[] out = anonymous(m, reachableAt(from)).encode();
             // The first two octets of the context: the longest delay that the sender accepts.
             int longest = (int) Math.min(MAX_DELAY_MILLIS, m.senderContext() & 0xFFFF);
             if (m.command() != Encapsulation.LIST_IDENTITY || longest == 0) {

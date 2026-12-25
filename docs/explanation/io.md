@@ -30,6 +30,12 @@ the inputs. Each has its own interval.
 
 One owner at a time holds an output assembly. A second one gets a refusal.
 
+## The connection path
+
+The path of a Forward_Open names the Assembly object, a configuration instance, the output point and the input point.
+An originator can send instance 0 when it has no configuration. Some originators leave the instance out. The server
+accepts both. A path with configuration data must name the instance.
+
 ## Run, idle and safe state
 
 The originator sends its output data with a run/idle flag. A connection starts in idle. In idle, the server does not

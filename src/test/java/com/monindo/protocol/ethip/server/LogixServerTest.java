@@ -303,6 +303,22 @@ class LogixServerTest {
     }
 
     @Test
+    @Requirement({"REQ-MR-004", "REQ-LGX-006"})
+    void aLargeReadInAPacketLeavesRoomForTheOtherAnswers() throws IOException {
+        List<CipData> requests = new ArrayList<>();
+        for (int count : new int[] {300, 1, 1}) {
+            requests.add(MessageRouter.request(TagCodec.READ,
+                    new CipPath(new TagName(count == 300 ? "Samples" : "Flags").segments()),
+                    new Octets.Writer().u16(count).toData()));
+        }
+        var reply = wire.request(0x0A, Wire.path(2, 1),
+                com.monindo.protocol.ethip.codec.MultipleService.encode(requests).bytes());
+        assertThat(status(reply)).isEqualTo(0x1E);
+        assertThat(com.monindo.protocol.ethip.codec.MultipleService.decode(reply.data()))
+                .extracting(d -> (int) d.unsigned(2, 1)).containsExactly(6, 0x11, 0x11);
+    }
+
+    @Test
     @Requirement({"REQ-LGX-004", "REQ-LGX-009", "REQ-LGX-010", "SEC-DANGER-001"})
     void writesFollowThePolicy() throws Exception {
         assertThat(status(send(TagCodec.WRITE, "Speed", new Octets.Writer().u16(0xCA).u16(1).u32(1)))).isEqualTo(0x0F);

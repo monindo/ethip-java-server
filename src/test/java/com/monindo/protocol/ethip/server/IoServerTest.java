@@ -27,6 +27,7 @@ import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -113,11 +114,18 @@ class IoServerTest {
 
     // ---- the originator
 
+    /** Stands for a connection path without a configuration instance. */
+    private static final int NONE = -1;
+
     private static CipData connectionPath(int cfg, int out, int in, byte[] data) {
-        CipPath path = new CipPath(List.of(new CipPath.Logical(CipPath.LogicalType.CLASS, 4),
-                new CipPath.Logical(CipPath.LogicalType.INSTANCE, cfg),
-                new CipPath.Logical(CipPath.LogicalType.CONNECTION_POINT, out),
-                new CipPath.Logical(CipPath.LogicalType.CONNECTION_POINT, in)));
+        List<CipPath.Segment> segments = new ArrayList<>();
+        segments.add(new CipPath.Logical(CipPath.LogicalType.CLASS, 4));
+        if (cfg != NONE) {
+            segments.add(new CipPath.Logical(CipPath.LogicalType.INSTANCE, cfg));
+        }
+        segments.add(new CipPath.Logical(CipPath.LogicalType.CONNECTION_POINT, out));
+        segments.add(new CipPath.Logical(CipPath.LogicalType.CONNECTION_POINT, in));
+        CipPath path = new CipPath(segments);
         if (data.length > 0) {
             path = path.then(new CipPath.Data(CipData.of(data)));
         }
@@ -145,6 +153,7 @@ class IoServerTest {
         private int multiplier = 4;
         private int trigger = 0x01;
         private byte[] configData = new byte[0];
+        private int cfg = CONFIG;
         private CipPath.ElectronicKey key;
         private boolean large;
         private ConnectionManager.Triad triad = new ConnectionManager.Triad(++serial, 1, 99);
@@ -160,7 +169,7 @@ class IoServerTest {
             return new ConnectionManager.ForwardOpen(large, 0, 1_000 + triad.serial(), triad, multiplier, otRpi,
                     ConnectionManager.parameters(otType, 2, otSize, large), toRpi,
                     ConnectionManager.parameters(toType, 2, toSize, large), trigger,
-                    keyed(key, connectionPath(CONFIG, out, in, configData)));
+                    keyed(key, connectionPath(cfg, out, in, configData)));
         }
     }
 
@@ -433,6 +442,34 @@ class IoServerTest {
     }
 
     @Test
+    @Requirement({"REQ-CM-001", "REQ-IO-002", "SEC-NET-001"})
+    void aPathWithoutAConfigurationInstanceOpens() throws Exception {
+        start(builder().policy(writes()));
+        try (Wire w = Wire.registered(server.address())) {
+            Ask ask = new Ask();
+            ask.cfg = NONE;
+            ConnectionManager.Opened opened = send(w, ask).opened();
+            assertThat(consume(opened.toConnectionId()).body()).isEqualTo(input.data());
+            assertThat(close(w, ask.triad).status().general()).isZero();
+
+            // Configuration data needs the instance that names its target.
+            ask = new Ask();
+            ask.cfg = NONE;
+            ask.configData = new byte[] {9, 8, 7, 6};
+            assertThat(send(w, ask).extended()).isEqualTo(ConnectionManager.INVALID_PATH);
+            assertThat(config.data()).isEqualTo(CipData.of(new byte[4]));
+        }
+        server.close();
+        // The shorter path gives no extra right: the output is still a write.
+        start(builder());
+        try (Wire w = Wire.registered(server.address())) {
+            Ask ask = new Ask();
+            ask.cfg = NONE;
+            assertThat(send(w, ask).reply().status().general()).isEqualTo(0x0F);
+        }
+    }
+
+    @Test
     void configurationDataIsWritten() throws Exception {
         start(builder().policy(writes()));
         try (Wire w = Wire.registered(server.address())) {
@@ -532,6 +569,139 @@ class IoServerTest {
         for (String address : List.of("192.0.2.1", "239.196.0.0", "224.0.0.1")) {
             InetAddress a = InetAddress.getByName(address);
             assertThatIllegalArgumentException().isThrownBy(() -> builder().multicast(a));
+        }
+    }
+
+    /** Keeps the callbacks until the test runs them. */
+    private static final class Held implements java.util.concurrent.Executor {
+
+        private final LinkedBlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+
+        @Override
+        public void execute(Runnable task) {
+            tasks.add(task);
+        }
+
+        private void runAll() {
+            Runnable r;
+            while ((r = tasks.poll()) != null) {
+                r.run();
+            }
+        }
+    }
+
+    @Test
+    @Requirement("SEC-RES-001")
+    void aChangeThatFindsNoRoomIsToldLater() throws Exception {
+        Held held = new Held();
+        start(builder().policy(writes()).callbackExecutor(held));
+        try (Wire w = Wire.registered(server.address())) {
+            // Each write leaves one call to the application: more than wait at most.
+            CipData write = MessageRouter.request(0x10, new CipPath(List.of(
+                    new CipPath.Logical(CipPath.LogicalType.CLASS, 4),
+                    new CipPath.Logical(CipPath.LogicalType.INSTANCE, CONFIG),
+                    new CipPath.Logical(CipPath.LogicalType.ATTRIBUTE, 3))), CipData.of(new byte[4]));
+            for (int i = 0; i < 260; i++) {
+                assertThat(w.request(write).status().isSuccess()).isTrue();
+            }
+            Answer answer = send(w, new Ask());
+            long id = answer.opened().otConnectionId();
+            produce(id, 1, "01000000aabbccdd");
+            long end = System.nanoTime() + 5_000_000_000L;
+            while (!output.data().hex().equals("aabbccdd") && System.nanoTime() < end) {
+                Thread.sleep(5);
+            }
+            held.runAll();
+            assertThat(events).isEmpty();
+            // The next datagram has the same data: the listener must still learn what it missed.
+            for (int n = 2; n < 100 && events.isEmpty(); n++) {
+                produce(id, n, "01000000aabbccdd");
+                Thread.sleep(10);
+                held.runAll();
+            }
+            assertThat(close(w, answer.request().triad()).status().general()).isZero();
+            held.runAll();
+            assertThat(events).containsExactly("opened EXCLUSIVE_OWNER", "run true", "output aabbccdd",
+                    "ended EXCLUSIVE_OWNER closed");
+        }
+    }
+
+    @Test
+    void theEndIsToldAfterACallThatIsStillRunningWhenTheServerCloses() throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        // The thread of the server, which close() stops.
+        start(builder().policy(writes()).ioListener(new IoListener() {
+            @Override
+            public void opened(Connection c) {
+                running.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                events.add("opened");
+            }
+
+            @Override
+            public void ended(Connection c, String reason) {
+                events.add("ended " + reason);
+            }
+        }));
+        try (Wire w = Wire.registered(server.address())) {
+            send(w, new Ask()).opened();
+            assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
+            server.close();
+            release.countDown();
+            assertThat(event()).isEqualTo("opened");
+            assertThat(event()).isEqualTo("ended server closed");
+        }
+    }
+
+    @Test
+    void theCallsOfOneConnectionComeInOrderOnManyThreads() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            start(builder().policy(writes()).callbackExecutor(workers).ioListener(new IoListener() {
+                @Override
+                public void opened(Connection c) {
+                    try {
+                        release.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    events.add("opened");
+                }
+
+                @Override
+                public void runChanged(Connection c, boolean run) {
+                    events.add("run " + run);
+                    throw new IllegalStateException("application");
+                }
+
+                @Override
+                public void outputChanged(Connection c, CipData data) {
+                    events.add("output " + data.hex());
+                }
+
+                @Override
+                public void ended(Connection c, String reason) {
+                    events.add("ended " + reason);
+                }
+            }));
+            try (Wire w = Wire.registered(server.address())) {
+                Answer answer = send(w, new Ask());
+                produce(answer.opened().otConnectionId(), 1, "01000000aabbccdd");
+                assertThat(events.poll(200, TimeUnit.MILLISECONDS)).isNull();
+                close(w, answer.request().triad());
+                assertThat(events.poll(200, TimeUnit.MILLISECONDS)).isNull();
+                release.countDown();
+                assertThat(event()).isEqualTo("opened");
+                assertThat(event()).isEqualTo("run true");
+                // A listener that fails at one call still gets the next ones.
+                assertThat(event()).isEqualTo("output aabbccdd");
+                assertThat(event()).isEqualTo("ended closed");
+            }
         }
     }
 }

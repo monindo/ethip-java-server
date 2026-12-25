@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -84,10 +85,15 @@ final class IoConnections {
         private final Watchdog watchdog;
         private long sequence;
         private boolean received;
-        private boolean announced;
-        // Read on the callback executor.
+        /** Whether a task that tells the listener waits or runs: one at a time, so that the calls keep their order. */
+        private final AtomicBoolean telling = new AtomicBoolean();
+        /** Whether the listener does not know everything yet: at first, it does not know the connection. */
+        private volatile boolean news = true;
         private volatile boolean run;
-        private volatile boolean notificationPending;
+        private volatile String endReason;
+        // Used by the task that tells the listener; elsewhere only while no such task waits or runs.
+        private volatile boolean announced;
+        private boolean endTold;
         private boolean deliveredRun;
         private CipData deliveredOutput;
 
@@ -200,7 +206,7 @@ final class IoConnections {
         context.diagnostics().emit(DiagnosticEvent.Type.CONNECTION_OPENED, caller.address(),
                 "class 1 " + point.type());
         context.opened(caller.remote(), request.triad().vendorId());
-        c.announced = context.callApplication(() -> context.config().io().listener().opened(c.view));
+        inform(c);
         return new ConnectionManager.Opened(otId, p.id, request.triad(), request.otRpiMicros(),
                 request.toRpiMicros());
     }
@@ -215,7 +221,8 @@ final class IoConnections {
 
     /**
      * An optional backplane hop and electronic key, then class 4, configuration instance, output point, input point
-     * and optional configuration data.
+     * and optional configuration data. Some originators leave the configuration instance out when they send no
+     * configuration data: that means the same as instance 0.
      */
     private Path path(Caller caller, CipData octets) {
         List<CipPath.Segment> segments = ConnectionPaths.application(context, caller, octets);
@@ -223,6 +230,9 @@ final class IoConnections {
         if (segments.size() == 5 && segments.get(4) instanceof CipPath.Data d) {
             data = d.data();
             segments.remove(4);
+        } else if (segments.size() == 3) {
+            // Only without configuration data: data needs the instance that names its target.
+            segments.add(1, new CipPath.Logical(CipPath.LogicalType.INSTANCE, 0));
         }
         if (segments.size() != 4
                 || value(segments.get(0), CipPath.LogicalType.CLASS) != ASSEMBLY_CLASS) {
@@ -399,38 +409,72 @@ final class IoConnections {
             r.skip(IoDatagram.RUN_IDLE_OCTETS);
             data = r.rest();
         }
-        boolean changed = run != c.run;
-        c.run = run;
+        if (run != c.run) {
+            c.run = run;
+            c.news = true;
+        }
         AssemblyObject output = c.point.output();
         // Idle data is not applied: the outputs keep their last run data.
         if (run && output != null && !output.data().equals(data)) {
             output.data(data);
-            changed = true;
+            c.news = true;
         }
-        if (changed && !c.notificationPending) {
-            c.notificationPending = true;
-            if (!context.callApplication(() -> notifyState(c))) {
-                c.notificationPending = false;
-            }
+        inform(c);
+    }
+
+    /**
+     * Tells the listener what it does not know yet. When too many calls wait, the news stay, and the next datagram of
+     * the connection tries again.
+     */
+    private void inform(Io c) {
+        if (c.news && c.telling.compareAndSet(false, true) && !context.callApplication(() -> tell(c))) {
+            c.telling.set(false);
         }
     }
 
     /** Callback executor. */
-    private void notifyState(Io c) {
-        c.notificationPending = false;
+    private void tell(Io c) {
+        boolean again = true;
+        while (again) {
+            try {
+                tellOnce(c);
+            } finally {
+                c.telling.set(false);
+                // A new task, so that a slow listener does not keep the thread from the other calls. An executor that
+                // stops takes none: go on here, because the end of the connection must reach the listener.
+                again = c.news && c.telling.compareAndSet(false, true) && !context.callAlways(() -> tell(c));
+            }
+        }
+    }
+
+    private void tellOnce(Io c) {
+        // Before the values are read: a later change sets it again.
+        c.news = false;
+        if (c.endTold) {
+            return;
+        }
+        String reason = c.endReason;
         IoListener listener = context.config().io().listener();
+        if (!c.announced) {
+            c.announced = true;
+            context.guard(() -> listener.opened(c.view));
+        }
         boolean run = c.run;
         if (run != c.deliveredRun) {
             c.deliveredRun = run;
-            listener.runChanged(c.view, run);
+            context.guard(() -> listener.runChanged(c.view, run));
         }
         AssemblyObject output = c.point.output();
         if (run && output != null) {
             CipData data = output.data();
             if (!data.equals(c.deliveredOutput)) {
                 c.deliveredOutput = data;
-                listener.outputChanged(c.view, data);
+                context.guard(() -> listener.outputChanged(c.view, data));
             }
+        }
+        if (reason != null) {
+            c.endTold = true;
+            context.guard(() -> listener.ended(c.view, reason));
         }
     }
 
@@ -452,8 +496,11 @@ final class IoConnections {
         Production p = c.production;
         p.members.remove(c);
         context.diagnostics().emit(DiagnosticEvent.Type.CONNECTION_CLOSED, c.view.peer(), "class 1 " + reason);
-        if (c.announced) {
-            context.callAlways(() -> context.config().io().listener().ended(c.view, reason));
+        c.endReason = reason;
+        c.news = true;
+        // A task that waits or runs tells the end too. A listener that does not know the connection needs no end.
+        if (c.telling.compareAndSet(false, true) && (!c.announced || !context.callAlways(() -> tell(c)))) {
+            c.telling.set(false);
         }
         // Listeners do not keep a production alive.
         if (p.members.stream().allMatch(m -> m.point.type() == IoListener.Type.LISTEN_ONLY)) {

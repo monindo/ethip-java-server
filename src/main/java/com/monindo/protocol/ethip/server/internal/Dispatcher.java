@@ -35,6 +35,8 @@ public final class Dispatcher {
     private static final int TCP_IP = 0xF5;
     private static final int ETHERNET_LINK = 0xF6;
     private static final int PROGRAM_NAME = 0x64;
+    /** Octets of a reply that has a status only. */
+    private static final int ERROR_REPLY = 4;
 
     private final ServerContext context;
     private final Connections connections;
@@ -343,18 +345,24 @@ public final class Dispatcher {
 
     /** The reply to one service of a Multiple Service Packet. */
     private CipData embedded(CipData request, Caller caller) {
-        MessageRouter.Request parsed = MessageRouter.parseRequest(request);
+        // The services before this one already ran: a malformed one gets its own error, like any other failure.
+        int service = request.length() == 0 ? 0 : (int) request.unsigned(0, 1);
         MessageRouter.Reply reply;
         try {
-            if (parsed.service() == MultipleService.SERVICE || (parsed.service() & MessageRouter.REPLY_BIT) != 0) {
+            if (service == MultipleService.SERVICE || (service & MessageRouter.REPLY_BIT) != 0) {
                 throw new Refusal(Refusal.SERVICE_NOT_SUPPORTED);
             }
-            reply = route(parsed.service(), path(parsed.path(), caller), parsed.data(), caller, 2);
+            if (request.length() >= 2 && 2 + 2 * request.unsigned(1, 1) > request.length()) {
+                malformed(caller, "request path longer than the request");
+                throw new Refusal(Refusal.PATH_SIZE_INVALID);
+            }
+            MessageRouter.Request parsed = MessageRouter.parseRequest(request);
+            reply = route(service, path(parsed.path(), caller), parsed.data(), caller, 2);
         } catch (Refusal e) {
-            reply = new MessageRouter.Reply(parsed.service(), e.status(), e.data());
+            reply = new MessageRouter.Reply(service, e.status(), e.data());
         } catch (MalformedMessageException e) {
             malformed(caller, "request data too short");
-            reply = new MessageRouter.Reply(parsed.service(), CipStatus.of(Refusal.NOT_ENOUGH_DATA), CipData.empty());
+            reply = new MessageRouter.Reply(service, CipStatus.of(Refusal.NOT_ENOUGH_DATA), CipData.empty());
         }
         return MessageRouter.reply(reply);
     }
@@ -373,7 +381,9 @@ public final class Dispatcher {
         List<CipData> done = caller.gate().done();
         for (int i = 0; i < requests.size(); i++) {
             if (i == done.size()) {
-                done.add(embedded(requests.get(i), caller.withRoom(room)));
+                // Room for an error of each service that follows, so that a large read does not take their answers.
+                int others = ERROR_REPLY * (requests.size() - i - 1);
+                done.add(embedded(requests.get(i), caller.withRoom(room - others)));
             }
             CipData octets = done.get(i);
             room -= octets.length();

@@ -1,60 +1,61 @@
-# Documentation of ethip-server
+# Documentation of ethip-java-server
 
-This library is the server (target) of a Java library for EtherNet/IP and CIP.
+Start with [First server: a simulated device](tutorials/first-server.md). Then use the how-to guides for a task, the
+reference for exact names and defaults, and the explanation to understand the design.
 
-## Where to start
+New to EtherNet/IP: after the tutorial, read [EtherNet/IP and CIP](explanation/ethernet-ip-and-cip.md). To build the
+library or report a bug, read [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-- **New to EtherNet/IP:** do [First server](tutorials/first-server.md). Then read
-  [EtherNet/IP and CIP](explanation/ethernet-ip-and-cip.md).
-- **You know EtherNet/IP:** read the [README](../README.md), then go to a how-to guide.
-- **You want to know how the library works inside:** read [Architecture](explanation/architecture.md). To build it
-  or report a bug, read [CONTRIBUTING.md](../CONTRIBUTING.md).
+## Tutorials
 
-## Learn
+| Page | Content |
+|---|---|
+| [First server: a simulated device](tutorials/first-server.md) | A simulated device with tags, assemblies and one allowed write |
+| [First I/O adapter](tutorials/first-io-adapter.md) | Exchange cyclic data with a scanner |
 
-| Page | Type | Content |
-|---|---|---|
-| [tutorials/first-server.md](tutorials/first-server.md) | Tutorial | A simulated device with tags, assemblies and one allowed write |
-| [tutorials/first-io-adapter.md](tutorials/first-io-adapter.md) | Tutorial | Exchange cyclic data with a scanner |
+## How-to guides
 
-## Do a task
+| Page | Content |
+|---|---|
+| [Serve tags](how-to/serve-tags.md) | Serve tags and allow writes |
+| [Serve assemblies](how-to/serve-assemblies.md) | Serve blocks of bytes |
+| [Serve I/O connections](how-to/serve-io.md) | Accept cyclic I/O connections |
+| [Decide each write](how-to/decide-writes.md) | Accept or refuse each write |
+| [Handle resets](how-to/handle-resets.md) | Allow and act on a reset |
+| [Restrict access](how-to/restrict-access.md) | Interfaces, peers, rights and bounds |
+| [Observe the server](how-to/observe-the-server.md) | Diagnostics and counters |
+| [Troubleshoot the server](how-to/troubleshoot.md) | Symptom, cause and fix |
+| [Report a protocol anomaly](how-to/report-a-protocol-anomaly.md) | Log a message that breaks the protocol and report it |
 
-| Page | Type | Content |
-|---|---|---|
-| [how-to/serve-tags.md](how-to/serve-tags.md) | How-to guide | Serve tags and allow writes |
-| [how-to/serve-assemblies.md](how-to/serve-assemblies.md) | How-to guide | Serve blocks of bytes |
-| [how-to/serve-io.md](how-to/serve-io.md) | How-to guide | Accept cyclic I/O connections |
-| [how-to/decide-writes.md](how-to/decide-writes.md) | How-to guide | Accept or refuse each write |
-| [how-to/handle-resets.md](how-to/handle-resets.md) | How-to guide | Allow and act on a reset |
-| [how-to/restrict-access.md](how-to/restrict-access.md) | How-to guide | Interfaces, peers, rights and bounds |
-| [how-to/observe-the-server.md](how-to/observe-the-server.md) | How-to guide | Diagnostics and counters |
-| [how-to/troubleshoot.md](how-to/troubleshoot.md) | How-to guide | Symptom, cause and fix |
-| [how-to/report-a-protocol-anomaly.md](how-to/report-a-protocol-anomaly.md) | How-to guide | Log a message that breaks the protocol and report it |
+## Reference
 
-## Look up
+| Page | Content |
+|---|---|
+| [Compatibility](reference/compatibility.md) | Tested third-party clients and scanners |
+| [API overview](reference/api-overview.md) | The exported types |
+| [Configuration of ethip-server](reference/configuration.md) | Builder settings, limits and defaults |
+| [Services of ethip-server](reference/supported-services.md) | Objects and services that the server answers |
+| [Objects and attributes](reference/objects.md) | Attributes of each object |
+| [Status codes](reference/status-codes.md) | Status codes and when they happen |
+| [Glossary](reference/glossary.md) | Terms |
 
-| Page | Type | Content |
-|---|---|---|
-| [reference/compatibility.md](reference/compatibility.md) | Reference | Tested third-party clients and scanners |
-| [reference/api-overview.md](reference/api-overview.md) | Reference | The exported types |
-| [reference/configuration.md](reference/configuration.md) | Reference | Builder settings, limits and defaults |
-| [reference/supported-services.md](reference/supported-services.md) | Reference | Objects and services that the server answers |
-| [reference/objects.md](reference/objects.md) | Reference | Attributes of each object |
-| [reference/status-codes.md](reference/status-codes.md) | Reference | Status codes and when they happen |
-| [reference/glossary.md](reference/glossary.md) | Reference | Terms |
+## Explanation
 
-## Understand
-
-| Page | Type | Content |
-|---|---|---|
-| [explanation/ethernet-ip-and-cip.md](explanation/ethernet-ip-and-cip.md) | Explanation | The protocol as the server sees it |
-| [explanation/logix-tag-server.md](explanation/logix-tag-server.md) | Explanation | How tags look to clients |
-| [explanation/identity-and-electronic-keys.md](explanation/identity-and-electronic-keys.md) | Explanation | Who a device is and how controllers check it |
-| [explanation/io.md](explanation/io.md) | Explanation | Run/idle, timeouts and safe state of I/O connections |
-| [explanation/security.md](explanation/security.md) | Explanation | Defaults, bounds and what the server cannot protect |
-| [explanation/architecture.md](explanation/architecture.md) | Explanation | Code tour for contributors |
+| Page | Content |
+|---|---|
+| [EtherNet/IP and CIP, from the target side](explanation/ethernet-ip-and-cip.md) | The protocol as the server sees it |
+| [The tag server](explanation/logix-tag-server.md) | How tags look to clients |
+| [Identity and electronic keys](explanation/identity-and-electronic-keys.md) | Who a device is and how controllers check it |
+| [I/O connections of ethip-server](explanation/io.md) | Run/idle, timeouts and safe state of I/O connections |
+| [Security of ethip-server](explanation/security.md) | Defaults, bounds and what the server cannot protect |
+| [Architecture of the server](explanation/architecture.md) | Code tour for contributors |
 
 ## Security
 
 EtherNet/IP has no authentication and no encryption. Put your devices in a protected network zone. Do not expose
 ports 44818 or 2222 to an office network or to the Internet.
+
+## Maintenance
+
+Each page describes the current code. Update a page when the public API, a default or a behaviour that it describes
+changes. `DocsConsistencyTest` checks that every page is in this index and that its links resolve.

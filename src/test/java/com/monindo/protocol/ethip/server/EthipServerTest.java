@@ -261,6 +261,13 @@ class EthipServerTest {
             var huge = java.util.Collections.nCopies(40, get(1, 1, 7));
             assertThat(status(w.request(0x0A, path(2, 1), MultipleService.encode(huge).bytes()))).isEqualTo(0x11);
             assertThat(status(w.request(0x0A, path(2, 1), new byte[] {1, 0, 0, 0}))).isEqualTo(0x13);
+            // A malformed service gets its own error; the others are answered.
+            var broken = w.request(0x0A, path(2, 1), MultipleService.encode(List.of(get(1, 1, 1),
+                    CipData.of(new byte[] {GET, 9, 0x20, 1}), CipData.of(new byte[] {GET}), CipData.empty(),
+                    get(1, 1, 1))).bytes());
+            assertThat(status(broken)).isEqualTo(0x1E);
+            assertThat(MultipleService.decode(broken.data())).extracting(d -> (int) d.unsigned(2, 1))
+                    .containsExactly(0, 0x26, 0x13, 0x13, 0);
             var routed = w.request(ConnectionManager.unconnectedSend(get(1, 1, 1), Route.backplane(0)));
             assertThat(routed.service()).isEqualTo(GET);
             assertThat(routed.data().hex()).isEqualTo("ffff");
@@ -508,5 +515,44 @@ class EthipServerTest {
             Thread.sleep(20);
         }
         assertThat(threads.getAsLong()).isLessThanOrEqualTo(before);
+    }
+
+    @Test
+    @Requirement("SEC-RES-003")
+    void aPeerThatResetsAtOnceDoesNotStopTheServer() throws IOException {
+        for (int i = 0; i < 300; i++) {
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.setSoLinger(true, 0);
+                s.connect(server.address(), 5_000);
+            }
+        }
+        try (Wire w = session()) {
+            assertThat(status(w.request(GET, path(1, 1, 1), new byte[0]))).isZero();
+        }
+    }
+
+    @Test
+    void closeDoesNotWaitForAListenerThatAsksTheServer() throws Exception {
+        // The listener runs on the I/O thread: close waits for that thread, so it must not wait for close.
+        java.util.concurrent.atomic.AtomicReference<EthipServer> self = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicLong closedSessions = new java.util.concurrent.atomic.AtomicLong();
+        EthipServer direct = builder().callbackExecutor(Runnable::run).diagnostics(e -> {
+            if (e.type() == DiagnosticEvent.Type.SESSION_CLOSED) {
+                closedSessions.set(self.get().statistics().count(DiagnosticEvent.Type.SESSION_CLOSED));
+            }
+        }).build();
+        self.set(direct);
+        direct.start();
+        try (java.net.Socket s = new java.net.Socket(direct.address().getAddress(), direct.address().getPort())) {
+            s.getOutputStream().write(com.monindo.protocol.ethip.codec.Encapsulation.request(
+                    com.monindo.protocol.ethip.codec.Encapsulation.REGISTER_SESSION, 0, 1,
+                    CipData.of(new byte[] {1, 0, 0, 0})).encode());
+            assertThat(s.getInputStream().readNBytes(28)).hasSize(28);
+            long start = System.nanoTime();
+            direct.close();
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+                    .isLessThan(java.time.Duration.ofSeconds(2));
+        }
+        assertThat(closedSessions.get()).isOne();
     }
 }
