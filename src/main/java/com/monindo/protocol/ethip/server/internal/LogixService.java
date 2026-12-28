@@ -53,8 +53,17 @@ final class LogixService {
     private record Target(String tag, int offset, int element, int count, StructureDefinition structure, int type,
             int bit) {
 
+        /** The type field of a reply. The field of a BOOL member gives the number of its bit in bits 8 to 10. */
         TagCodec.Type wireType() {
-            return structure == null ? new TagCodec.Type(type, 0) : TagCodec.Type.structure(structure.handle());
+            if (structure != null) {
+                return TagCodec.Type.structure(structure.handle());
+            }
+            return new TagCodec.Type(bit > 0 ? type | bit << 8 : type, 0);
+        }
+
+        /** Whether a write can carry this type field: the field of a reply, or a BOOL without a bit number. */
+        boolean accepts(TagCodec.Type written) {
+            return written.equals(wireType()) || bit >= 0 && written.equals(new TagCodec.Type(type, 0));
         }
     }
 
@@ -207,7 +216,7 @@ final class LogixService {
         int count = r.u16();
         long offset = fragmented ? r.u32() : 0;
         requireWrite(t, caller);
-        if (!type.equals(t.wireType())) {
+        if (!t.accepts(type)) {
             throw new Refusal(Refusal.GENERAL_ERROR, TYPE_MISMATCH);
         }
         if (count < 1 || count > t.count()) {

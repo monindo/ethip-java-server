@@ -3,6 +3,21 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.2.1 - 2026-12-28
+
+- Changed behaviour: a read of a BOOL member answers the type code `0x0nC1`, where n is the bit number. For example, bit
+  3 answers `0x03C1`. Before, the answer was `0x00C1` for every bit.
+- Changed behaviour: a write of a BOOL member can give `0x0nC1` or `0x00C1`. Another bit number gets the extended status
+  `0x2107`. Before, the server accepted `0x00C1` only.
+- To read a BOOL member at bit 1 to 7 with ethip-client, use ethip-client 0.2.1. Version 0.2.0 cannot decode the new type
+  code.
+- Security: the server closes a connection as soon as a client announces a message above the limit. Before, it first
+  made a buffer of that size.
+- Documentation: the page of the supported services describes the type codes of a BOOL member.
+- The "Protocol anomaly" issue form no longer asks for the report of `ethip probe`. That report now holds the
+  addresses, names and values of a device.
+- No type or method was added or removed.
+
 ## 0.2.0 - 2026-12-25
 
 - Security: a client that resets its TCP connection at once no longer stops the server. Before, this could close every

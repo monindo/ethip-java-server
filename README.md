@@ -1,8 +1,8 @@
 # ethip-java-server
 
 [![Maven](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.monindo.com%2Fcom%2Fmonindo%2Fprotocol%2Fethip-server%2Fmaven-metadata.xml&label=maven.monindo.com)](https://maven.monindo.com/com/monindo/protocol/ethip-server/maven-metadata.xml)
-[![Javadoc](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.monindo.com%2Fcom%2Fmonindo%2Fprotocol%2Fethip-server%2Fmaven-metadata.xml&label=Javadoc&color=blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.0/javadoc/index.html)
-[![SBOM](https://img.shields.io/badge/SBOM-CycloneDX-blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.0/ethip-server-0.2.0-cyclonedx.json)
+[![Javadoc](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.monindo.com%2Fcom%2Fmonindo%2Fprotocol%2Fethip-server%2Fmaven-metadata.xml&label=Javadoc&color=blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/javadoc/index.html)
+[![SBOM](https://img.shields.io/badge/SBOM-CycloneDX-blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/ethip-server-0.2.1-cyclonedx.json)
 [![Licence](https://img.shields.io/github/license/monindo/ethip-java-server)](LICENSE)
 [![Java 21](https://img.shields.io/badge/Java-21%2B-orange)](https://openjdk.org/projects/jdk/21/)
 
@@ -54,7 +54,7 @@ Then add the dependency:
 <dependency>
     <groupId>com.monindo.protocol</groupId>
     <artifactId>ethip-server</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
 </dependency>
 ```
 
@@ -67,7 +67,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.monindo.protocol:ethip-server:0.2.0")
+    implementation("com.monindo.protocol:ethip-server:0.2.1")
 }
 ```
 
@@ -102,7 +102,7 @@ follow the protocol gives a log line that you can paste into an issue: see
 | Limit who can connect and what they can do | [Restrict access](docs/how-to/restrict-access.md) |
 | Solve a problem | [Troubleshooting](docs/how-to/troubleshoot.md) |
 | Check a device or library | [Compatibility](docs/reference/compatibility.md) |
-| See every public class and method | [Javadoc](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.0/javadoc/index.html) |
+| See every public class and method | [Javadoc](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/javadoc/index.html) |
 | See every page | [Documentation](docs/README.md) |
 | See what changed in each version | [Changelog](CHANGELOG.md) |
 
@@ -141,7 +141,7 @@ To report a vulnerability, read [SECURITY.md](SECURITY.md). To report a bug or a
 
 Each release in the Maven repository has an SBOM, in the CycloneDX format. It lists the library and its dependencies,
 with their versions and licences. Read the
-[SBOM of the latest release](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.0/ethip-server-0.2.0-cyclonedx.json).
+[SBOM of the latest release](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/ethip-server-0.2.1-cyclonedx.json).
 
 Monindo signs each file of a release with its release key. The signature of a file is the file with `.asc` added to
 its name, in the same folder. The release key:
@@ -153,11 +153,11 @@ To verify the jar of the latest release, download the jar and its signature, get
 verify the signature:
 
 ```bash
-URL=https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.0
-curl -fsSLO "$URL/ethip-server-0.2.0.jar"
-curl -fsSLO "$URL/ethip-server-0.2.0.jar.asc"
+URL=https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1
+curl -fsSLO "$URL/ethip-server-0.2.1.jar"
+curl -fsSLO "$URL/ethip-server-0.2.1.jar.asc"
 gpg --keyserver hkps://keys.openpgp.org --recv-keys 9B8950E0AE271249B236D7537F608781D4225E28
-gpg --verify ethip-server-0.2.0.jar.asc ethip-server-0.2.0.jar
+gpg --verify ethip-server-0.2.1.jar.asc ethip-server-0.2.1.jar
 ```
 
 gpg must print `Good signature from "Monindo <dev@monindo.com>"`. If it warns that the key is not certified, make

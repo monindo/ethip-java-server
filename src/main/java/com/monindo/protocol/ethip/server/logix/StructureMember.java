@@ -56,6 +56,10 @@ public record StructureMember(String name, int type, int info, int offset, Struc
     /**
      * A BOOL: one bit of an octet of the structure. Up to 8 BOOL members can share one octet.
      *
+     * <p>A read of the member answers the type code {@code 0x0nC1}, where n is the bit number, and one octet: 0 or
+     * 1. For example, bit 3 answers {@code 0x03C1}. A write gives the same type code or {@code 0x00C1}, and one
+     * octet: a non-zero value sets the bit.
+     *
      * @param name   member name
      * @param bit    bit number, 0 to 7
      * @param offset offset of the octet

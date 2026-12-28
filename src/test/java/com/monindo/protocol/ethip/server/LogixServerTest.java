@@ -264,7 +264,8 @@ class LogixServerTest {
         tags.write("Fans", 108 + 12 + 4, CipData.of(new byte[] {7, 0}));
         assertThat(read("Samples[3]", 2).data()).isEqualTo(
                 new Octets.Writer().u16(0xC4).u32(-979).u32(-972).toData());
-        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10001");
+        // The type field of a BOOL gives the number of its bit: Faulted is bit 1, Enabled is bit 0.
+        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10101");
         assertThat(read("Pump.Enabled", 1).data().hex()).isEqualTo("c10000");
         assertThat(read("Fans[1].Setpoints[2]", 1).data().hex()).isEqualTo("c3000700");
         assertThat(read("Pump", 1).data().length()).isEqualTo(4 + 108);
@@ -343,9 +344,19 @@ class LogixServerTest {
         assertThat(status(send(TagCodec.WRITE, "Pump.Speed", new Octets.Writer().u16(0xC4).u16(1).u32(1_600))))
                 .isZero();
         assertThat(status(send(TagCodec.WRITE, "Pump.Faulted", new Octets.Writer().u16(0xC1).u16(1).u8(1)))).isZero();
-        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10001");
+        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10101");
         assertThat(status(send(TagCodec.WRITE, "Pump.Faulted", new Octets.Writer().u16(0xC1).u16(1).u8(0)))).isZero();
-        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10000");
+        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10100");
+        // A write can also give the bit number of the member, 1 for Faulted. Another bit number is another type.
+        assertThat(status(send(TagCodec.WRITE, "Pump.Faulted", new Octets.Writer().u16(0x01C1).u16(1).u8(0xFF))))
+                .isZero();
+        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10101");
+        assertThat(read("Pump.Enabled", 1).data().hex()).isEqualTo("c10000");
+        assertThat(extended(send(TagCodec.WRITE, "Pump.Faulted", new Octets.Writer().u16(0x02C1).u16(1).u8(0))))
+                .containsExactly(0x2107);
+        assertThat(extended(send(TagCodec.WRITE, "Pump.Enabled", new Octets.Writer().u16(0x01C1).u16(1).u8(1))))
+                .containsExactly(0x2107);
+        assertThat(read("Pump.Faulted", 1).data().hex()).isEqualTo("c10101");
         tags.set("Flags", TagValue.of(CipType.DINT, 0x12345678));
         assertThat(status(send(TagCodec.READ_MODIFY_WRITE, "Flags",
                 new Octets.Writer().u16(4).u32(1).u32(0x0FFF_FFFF)))).isZero();

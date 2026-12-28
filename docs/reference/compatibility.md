@@ -1,6 +1,6 @@
 # Compatibility
 
-Reference. The third-party clients and scanners that ethip-java-server 0.2.0 was tested against, on 2026-12-25.
+Reference. The third-party clients and scanners that ethip-java-server 0.2.1 was tested against, on 2026-12-28.
 
 ## Test conditions
 
@@ -9,7 +9,7 @@ Reference. The third-party clients and scanners that ethip-java-server 0.2.0 was
 - A library that is not a complete program runs through a small test program that uses its public API.
 - A test is one complete exchange, for example a discovery, a read, or an open and a close. A test is not counted when
   the client does not offer the function.
-- The test used the development code of version 0.2.0.
+- The test used the development code of version 0.2.1.
 - For the tests, the server allows writes. By default, it refuses every write.
 
 Result of the run: 76 tests. 67 pass. 9 meet a known deviation or limit of the client, which the notes describe.

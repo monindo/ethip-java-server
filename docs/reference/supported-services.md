@@ -28,6 +28,12 @@ The TCP/IP and Ethernet Link attributes are read-only.
 
 Read Tag, Read Tag Fragmented, Write Tag, Write Tag Fragmented, Read Modify Write Tag.
 
+A `BOOL` member of a structure is one bit of an octet:
+
+- A read answers the type code 0x0nC1, where n is the bit number, and one octet: 0 or 1.
+- A write gives the type code 0x0nC1 or 0x00C1, and one octet. A non-zero octet sets the bit.
+- A write with another bit number gets the extended status 0x2107.
+
 ## I/O connections (class 1, UDP port 2222)
 
 Exclusive owner, input-only and listen-only, cyclic, unicast or multicast input, with configuration data. The
