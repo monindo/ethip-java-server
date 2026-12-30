@@ -1,8 +1,8 @@
 # ethip-java-server
 
 [![Maven](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.monindo.com%2Fcom%2Fmonindo%2Fprotocol%2Fethip-server%2Fmaven-metadata.xml&label=maven.monindo.com)](https://maven.monindo.com/com/monindo/protocol/ethip-server/maven-metadata.xml)
-[![Javadoc](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.monindo.com%2Fcom%2Fmonindo%2Fprotocol%2Fethip-server%2Fmaven-metadata.xml&label=Javadoc&color=blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/javadoc/index.html)
-[![SBOM](https://img.shields.io/badge/SBOM-CycloneDX-blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/ethip-server-0.2.1-cyclonedx.json)
+[![Javadoc](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fmaven.monindo.com%2Fcom%2Fmonindo%2Fprotocol%2Fethip-server%2Fmaven-metadata.xml&label=Javadoc&color=blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.2/javadoc/index.html)
+[![SBOM](https://img.shields.io/badge/SBOM-CycloneDX-blue)](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.2/ethip-server-0.2.2-cyclonedx.json)
 [![Licence](https://img.shields.io/github/license/monindo/ethip-java-server)](LICENSE)
 [![Java 21](https://img.shields.io/badge/Java-21%2B-orange)](https://openjdk.org/projects/jdk/21/)
 
@@ -26,7 +26,6 @@ deviation or limit of the client. See the [compatibility matrix](docs/reference/
 ## Good to know
 
 - Version 0.x: the API can change before 1.0.
-- Not yet tried with physical controllers. Test with your controller before you rely on it.
 - Not available yet: class 0 connections, PCCC and CIP Security.
 - Program-scope tags are served, but they are not official. See
   [their limits](docs/explanation/logix-tag-server.md#program-tags).
@@ -54,7 +53,7 @@ Then add the dependency:
 <dependency>
     <groupId>com.monindo.protocol</groupId>
     <artifactId>ethip-server</artifactId>
-    <version>0.2.1</version>
+    <version>0.2.2</version>
 </dependency>
 ```
 
@@ -67,7 +66,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.monindo.protocol:ethip-server:0.2.1")
+    implementation("com.monindo.protocol:ethip-server:0.2.2")
 }
 ```
 
@@ -102,14 +101,13 @@ follow the protocol gives a log line that you can paste into an issue: see
 | Limit who can connect and what they can do | [Restrict access](docs/how-to/restrict-access.md) |
 | Solve a problem | [Troubleshooting](docs/how-to/troubleshoot.md) |
 | Check a device or library | [Compatibility](docs/reference/compatibility.md) |
-| See every public class and method | [Javadoc](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/javadoc/index.html) |
+| See every public class and method | [Javadoc](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.2/javadoc/index.html) |
 | See every page | [Documentation](docs/README.md) |
 | See what changed in each version | [Changelog](CHANGELOG.md) |
 
 ## Tested with
 
 The server was tested in containers on an isolated network, against unmodified third-party projects.
-No physical controller was tested.
 
 - Clients: pycomm3 1.2.16, pylogix 1.1.7, libplctag 2.7.2, node-ethernet-ip 2.0.0, go-ethernet-ip (loki-os), eip-rs
   (rseip) 0.3.1, etherip (ORNL) 1.0, EIPScanner 1.3.0 and EEIP.NET 1.6.0.
@@ -141,7 +139,7 @@ To report a vulnerability, read [SECURITY.md](SECURITY.md). To report a bug or a
 
 Each release in the Maven repository has an SBOM, in the CycloneDX format. It lists the library and its dependencies,
 with their versions and licences. Read the
-[SBOM of the latest release](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1/ethip-server-0.2.1-cyclonedx.json).
+[SBOM of the latest release](https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.2/ethip-server-0.2.2-cyclonedx.json).
 
 Monindo signs each file of a release with its release key. The signature of a file is the file with `.asc` added to
 its name, in the same folder. The release key:
@@ -153,11 +151,11 @@ To verify the jar of the latest release, download the jar and its signature, get
 verify the signature:
 
 ```bash
-URL=https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.1
-curl -fsSLO "$URL/ethip-server-0.2.1.jar"
-curl -fsSLO "$URL/ethip-server-0.2.1.jar.asc"
+URL=https://maven.monindo.com/com/monindo/protocol/ethip-server/0.2.2
+curl -fsSLO "$URL/ethip-server-0.2.2.jar"
+curl -fsSLO "$URL/ethip-server-0.2.2.jar.asc"
 gpg --keyserver hkps://keys.openpgp.org --recv-keys 9B8950E0AE271249B236D7537F608781D4225E28
-gpg --verify ethip-server-0.2.1.jar.asc ethip-server-0.2.1.jar
+gpg --verify ethip-server-0.2.2.jar.asc ethip-server-0.2.2.jar
 ```
 
 gpg must print `Good signature from "Monindo <dev@monindo.com>"`. If it warns that the key is not certified, make
